@@ -19,11 +19,15 @@ export type Cell = {
 
 const TINT: Record<string, string> = { green: '#3fb95040', yellow: '#d2992259', red: '#f8514959' }
 const EMPTY = '#8b949e24'
+// The desktop rounds a Box only when it has a border, and pads one that has: so an
+// invisible border, and no padding.
+const ROUNDED = { borderStyle: 'single', borderColor: '#00000000', paddingX: 0, paddingY: 0 }
 
 // The desktop's letters are narrower than the cells widths are counted in.
-const LETTER = 0.9
+const LETTER = 0.88
 
 const GAP = 0.5
+const PAD = 0.75
 
 function fit(cell: Cell, room: number) {
   const size = (label: string, detail = '') =>
@@ -41,26 +45,26 @@ function fit(cell: Cell, room: number) {
 // The row of cells, or undefined where even bare figures don't fit.
 export function drawCells(els: any, cells: Cell[], columns: number) {
   const { Box, Text, Button } = els
-  const room = (columns - GAP * (cells.length - 1)) / cells.length - 2 * GAP
+  const room = (columns - GAP * (cells.length - 1)) / cells.length - 2 * PAD
   const fitted = cells.map(cell => ({ cell, text: fit(cell, room) }))
   if (fitted.some(f => !f.text)) return undefined
 
   return (
     <Box flexDirection="row" flexWrap="nowrap" width="100%" gap={GAP}>
       {fitted.map(({ cell, text }) => (
-        <Box key={cell.key} position="relative" overflow="hidden" flexGrow={1} flexShrink={1} width={`${Math.floor(100 / cells.length)}%`} backgroundColor={EMPTY}>
+        <Box key={cell.key} {...ROUNDED} position="relative" overflow="hidden" flexGrow={1} flexShrink={1} width={`${Math.floor(100 / cells.length)}%`} backgroundColor={EMPTY}>
           {cell.pct != null
             ? <Box key="fill" position="absolute" top={0} bottom={0} left={0} width={`${Math.round(Math.max(0, Math.min(cell.pct, 100)))}%`} backgroundColor={TINT[colorFor(cell.pct)]} />
             : null}
-          <Box key="text" position="relative" flexDirection="row" justifyContent="space-between" alignItems="center" width="100%" gap={GAP} paddingX={GAP}>
+          <Box key="text" position="relative" flexDirection="row" justifyContent="space-between" alignItems="center" width="100%" gap={GAP} paddingX={PAD}>
             <Box key="figure" flexDirection="row" gap={GAP} flexShrink={0}>
-              {text!.label ? <Text dimColor>{text!.label}</Text> : null}
-              <Text bold tabular>{cell.value}</Text>
+              {text!.label ? <Text color="text">{text!.label}</Text> : null}
+              <Text color="text" bold tabular>{cell.value}</Text>
             </Box>
             {cell.onCompact && Button
               ? <Button key="compact" label="Compact" plain onPress={cell.onCompact} />
               : text!.detail
-                ? <Text key="detail" color={cell.isWarning ? 'warning' : undefined} dimColor={!cell.isWarning} wrap="truncate-end">{text!.detail}</Text>
+                ? <Text key="detail" color={cell.isWarning ? 'warning' : 'text'} bold={cell.isWarning} wrap="truncate-end">{text!.detail}</Text>
                 : null}
           </Box>
         </Box>
