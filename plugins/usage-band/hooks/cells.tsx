@@ -8,6 +8,9 @@ export type Cell = {
   key: string
   label: string
   short?: string
+  // The label says something of its own (the model), so it outlasts the details, and
+  // goes only where the value alone fits.
+  isLabelFirst?: boolean
   // Absent on the cell for the model and cost, which has nothing to fill.
   pct?: number
   value: string
@@ -34,13 +37,14 @@ type Fitted = { cell: Cell; label: string; detail?: string; hasButton?: boolean 
 function fit(cell: Cell, room: number): Fitted | undefined {
   const fits = (label: string, more = 0) =>
     ([label, cell.value].filter(Boolean).join(' ').length + more) * LETTER <= room
-  const labels = [cell.label, ...(cell.short != null ? [cell.short] : [])]
+  const labels = [cell.label, ...(cell.short != null ? [cell.short] : []), ...(cell.isLabelFirst ? [''] : [])]
   if (cell.onCompact) {
     for (const label of labels) if (fits(label, 9)) return { cell, label, hasButton: true }
   }
   // A shorter detail before a shorter label, and either before no detail.
   for (const label of labels) {
     for (const detail of cell.details ?? []) if (fits(label, 1 + detail.length)) return { cell, label, detail }
+    if (cell.isLabelFirst && fits(label)) return { cell, label }
   }
   for (const label of labels) if (fits(label)) return { cell, label }
   return undefined
@@ -59,7 +63,7 @@ function layOut(cells: Cell[], columns: number): Fitted[][] {
       lines.push(line.map(cell => {
         const fitted = fit(cell, room)
         if (!fitted) isFitting = false
-        return fitted ?? { cell, label: cell.short ?? cell.label }
+        return fitted ?? { cell, label: cell.isLabelFirst ? '' : cell.short ?? cell.label }
       }))
     }
     if (isFitting || perRow === 1) return lines

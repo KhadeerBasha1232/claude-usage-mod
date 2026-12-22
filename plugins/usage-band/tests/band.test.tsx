@@ -1,3 +1,4 @@
+import { drawCells } from '../hooks/cells'
 import { expect, mock, test } from 'claude-code/testing'
 
 const BAND = {
@@ -749,6 +750,7 @@ test('cells shorten as the window narrows, then wrap', async ($, on) => {
   let texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   expect(texts).toContain('Week')
   expect(texts).toContain('Context')
+  expect(texts).toContain('Opus 5.5')
   expect(texts.some(t => /^\d+%\/day/.test(t))).toBe(true)
   expect(texts.some(t => t.startsWith('279k'))).toBe(true)
   await ui.unmount()
@@ -836,4 +838,22 @@ test('the band catches up by itself: its own figures mid-step, and another chat\
   await clock.advance(5_000)
   expect(redraws).toBe(1)
   expect(await shown()).toContain('41%')
+})
+
+test('the model outlasts the last reply\'s cost, then shortens, then goes', async ($, on) => {
+  const cell = { key: 'cost', label: 'Opus 5.6', short: 'Opus', isLabelFirst: true, value: '≈$10.25', details: ['(+$0.63)'] }
+  const texts = (columns: number) => {
+    const found: string[] = []
+    const walk = (n: any): void => {
+      if (typeof n === 'string') found.push(n)
+      else if (Array.isArray(n)) n.forEach(walk)
+      else if (n) walk(n.children ?? n.props?.children)
+    }
+    walk(drawCells({ Box: 'Box', Text: 'Text' }, [cell], columns))
+    return found
+  }
+  expect(texts(40)).toEqual(['Opus 5.6', '≈$10.25', '(+$0.63)'])
+  expect(texts(18)).toEqual(['Opus 5.6', '≈$10.25']) // the desktop's usual width
+  expect(texts(14)).toEqual(['Opus', '≈$10.25'])
+  expect(texts(9)).toEqual(['≈$10.25'])
 })

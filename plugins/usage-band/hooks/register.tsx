@@ -421,7 +421,7 @@ export const register: Register = (on, options) => {
           onCompact: offerCompact ? () => { $.session.compact().catch(() => {}) } : undefined,
         })
       }
-      if (cost != null) cells.push({ key: "cost", label: model, short: "", value: usd(cost), details: replyCost ? [replyCost.trim()] : [] })
+      if (cost != null) cells.push({ key: "cost", label: model, short: model.split(" ")[0], isLabelFirst: true, value: usd(cost), details: replyCost ? [replyCost.trim()] : [] })
       return drawCells(els, cells, e.props.bodyColumns ?? 200)
     }
 
