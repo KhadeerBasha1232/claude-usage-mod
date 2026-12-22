@@ -735,7 +735,7 @@ test('a cell shows the forecast instead of the reset when it runs out first', as
   await ui.unmount()
 })
 
-test('cells shorten as the window narrows, then give way to the line', async ($, on) => {
+test('cells shorten as the window narrows, then wrap', async ($, on) => {
   STORE(on)
   ENGINE(on, {
     context: { tokens: 279000, window: 1000000, percent: 28 },
@@ -753,9 +753,34 @@ test('cells shorten as the window narrows, then give way to the line', async ($,
   expect(texts.some(t => t.startsWith('279k'))).toBe(true)
   await ui.unmount()
 
-  ui = await $.ui.mount(bodyColumns(24))
-  expect(await ui.find({ key: 'fill' } as any)).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^Wk$/ })).toBeDefined()
+  // Rows, and what they hold, down to a width where only one cell fits in each.
+  const rows = async (n: number) => {
+    ui = await $.ui.mount(bodyColumns(n))
+    const count = []
+    for (let i = 0; await ui.find({ key: `row-${i}` } as any); i++) count.push(i)
+    expect((await ui.findAll({ key: 'fill' } as any)).length).toBe(3)
+    texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    for (const figure of ['5h', '28%', '21%', '≈$4.83']) expect(texts).toContain(figure)
+    await ui.unmount()
+    return count.length
+  }
+  expect(await rows(1)).toBe(1) // not measured yet
+  expect(await rows(45)).toBe(1)
+  expect(await rows(22)).toBe(2)
+  expect(await rows(12)).toBe(4)
+  expect(await rows(5)).toBe(4)
+})
+
+test('the line wraps between figures where even its shortest form is too wide', async ($, on) => {
+  STORE(on)
+  ENGINE(on, {
+    context: { tokens: 279000, window: 1000000, percent: 28 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 28, resetsAt: inHours(1) }],
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, bodyColumns: 20 } })
+  const wrapped = (await ui.findAll({ type: 'Box' })).filter((b: any) => b.props.flexWrap === 'wrap')
+  expect(wrapped.length).toBe(1)
+  expect(await ui.find({ type: 'Text', text: /^│$/ })).toBeUndefined()
   await ui.unmount()
 })
 

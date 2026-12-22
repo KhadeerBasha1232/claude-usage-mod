@@ -4,7 +4,7 @@ Your Claude plan usage, always visible: a one-line band **directly above the pro
 
 ![The usage band above the prompt in the Claude desktop app](docs/screenshot.png)
 
-In the desktop app the figures are cells that **fill up like a battery** as you use each limit. Each cell shows the one detail that matters most right now: when the limit resets, how much you can use a day, or when it runs out. The rest is in the [details pane](#details-pane). The terminal, and a very narrow window, get one line of text instead:
+In the desktop app the figures are cells that **fill up like a battery** as you use each limit. Each cell shows the one detail that matters most right now: when the limit resets, how much you can use a day, or when it runs out. The rest is in the [details pane](#details-pane). In a narrow window the cells wrap into two rows, then one cell a row. The terminal gets one line of text instead:
 
 ```
 ◕ 5h 72% ⚠ full ~11:40 AM resets 1:19 PM  │  ◑ Week 50% resets Sat 2:30 PM  │  ○ Context 40% 404k / 1M  │  Opus 5.5 · ≈$13.24 (+$0.41)
@@ -31,7 +31,7 @@ Each of these can be turned off in [Settings](#settings).
 
 Run `/usage-band` to open a pane with more: each limit with its forecast and daily budget, how much of the week's limit you've used today, your 5-hour usage over the last 24 hours, your highest weekly figure for up to five weeks, what fills the context window, and what recent replies cost. Where there is no room for a pane, the command prints a short summary instead.
 
-The cells turn **yellow at 70%** and **red at 90%**, and so do the line's small progress rings (pie glyphs `○ ◔ ◑ ◕ ●` in the terminal). Prefer the line on the desktop too? Set `look` to `line` in [Settings](#settings). The band updates live: it looks for new figures every 5 seconds, before and after each step Claude takes, and after every reply, and it picks up what your other chats used. Use outside Claude Code, such as on claude.ai or your phone, shows once any chat gets a reply or the desktop app records it. The line always shows every figure: in a narrow window it writes the reset times as `↻ 1:19 PM`, tightens the spacing, and shortens the labels to `Wk` and `Ctx`. Nothing is hidden.
+The cells turn **yellow at 70%** and **red at 90%**, and so do the line's small progress rings (pie glyphs `○ ◔ ◑ ◕ ●` in the terminal). Prefer the line on the desktop too? Set `look` to `line` in [Settings](#settings). The band updates live: it looks for new figures every 5 seconds, before and after each step Claude takes, and after every reply, and it picks up what your other chats used. Use outside Claude Code, such as on claude.ai or your phone, shows once any chat gets a reply or the desktop app records it. The line always shows every figure: in a narrow window it writes the reset times as `↻ 1:19 PM`, tightens the spacing, and shortens the labels to `Wk` and `Ctx`; narrower still, it wraps between figures. Nothing is hidden.
 
 Works in the **Claude desktop app (Code tab)** on macOS and Windows, and in **`claude` in the terminal**.
 

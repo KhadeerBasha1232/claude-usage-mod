@@ -422,13 +422,13 @@ export const register: Register = (on, options) => {
         })
       }
       if (cost != null) cells.push({ key: "cost", label: model, short: "", value: usd(cost), details: replyCost ? [replyCost.trim()] : [] })
-      const row = drawCells(els, cells, e.props.bodyColumns ?? 200)
-      if (row) return row
+      return drawCells(els, cells, e.props.bodyColumns ?? 200)
     }
 
     // Show everything, always, on one line. To fit a narrow window, write
     // "resets" as "↻" (the time stays), then tighten the spacing, then shorten
-    // the labels ("Wk", "Ctx") and the token count; every figure stays.
+    // the labels ("Wk", "Ctx") and the token count; every figure stays. Where even
+    // that is too wide, wrap between figures, without the dividers.
     const costText = cost != null ? `${usd(cost)}${replyCost}` : ""
     type Plan = { detail: number; gap: number; short: boolean }
     const labelFor = (s: Segment, p: Plan) => (p.short ? SHORT_LABELS[s.label] ?? s.label : s.label)
@@ -453,7 +453,8 @@ export const register: Register = (on, options) => {
       { detail: 1, gap: 1, short: false },
       { detail: 1, gap: 1, short: true },
     ]
-    const plan = plans.find(p => width(p) <= cols) ?? plans[plans.length - 1]!
+    const fitting = plans.find(p => width(p) <= cols)
+    const plan = fitting ?? plans[plans.length - 1]!
     const GAP = plan.gap
     const tail = tailFor(plan)
 
@@ -469,7 +470,7 @@ export const register: Register = (on, options) => {
       const ring = Svg
         ? <Svg key="ring" source={ringSvg(s.pct)} alt={s.tooltip} width={12} height={12} />
         : <Text key="ring" color={color}>{pieGlyph(s.pct)}</Text>
-      if (i) parts.push(sep(`sep-${s.key}`))
+      if (i && fitting) parts.push(sep(`sep-${s.key}`))
       parts.push(
         <Box key={s.key} flexDirection="row" gap={1} flexShrink={0} alignItems="center">
           {ring}
@@ -486,12 +487,12 @@ export const register: Register = (on, options) => {
       )
     })
     if (tail) {
-      parts.push(sep("sep-tail"))
+      if (fitting) parts.push(sep("sep-tail"))
       parts.push(<Text key="tail" dimColor>{tail}</Text>)
     }
 
     return (
-      <Box flexDirection="row" flexWrap="nowrap" justifyContent="center" alignItems="center" width="100%" gap={GAP} paddingX={1}>
+      <Box flexDirection="row" flexWrap={fitting ? "nowrap" : "wrap"} justifyContent="center" alignItems="center" width="100%" columnGap={fitting ? GAP : 2} rowGap={0} paddingX={1}>
         {parts}
       </Box>
     )
