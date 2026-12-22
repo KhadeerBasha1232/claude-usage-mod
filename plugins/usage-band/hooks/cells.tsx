@@ -19,9 +19,9 @@ export type Cell = {
 
 const TINT: Record<string, string> = { green: '#3fb95040', yellow: '#d2992259', red: '#f8514959' }
 const EMPTY = '#8b949e24'
-// The desktop rounds a Box only when it has a border, and pads one that has: so an
-// invisible border, and no padding.
-const ROUNDED = { borderStyle: 'single', borderColor: '#00000000', paddingX: 0, paddingY: 0 }
+// An outline, so neighbouring cells don't read as one bar. It's also what makes the
+// desktop round a Box, and pad it, which a cell this low has no room for.
+const OUTLINE = { borderStyle: 'single', borderColor: '#8b949eb3', paddingX: 0, paddingY: 0 }
 
 // The desktop's letters are narrower than the cells widths are counted in.
 const LETTER = 0.88
@@ -52,7 +52,7 @@ export function drawCells(els: any, cells: Cell[], columns: number) {
   return (
     <Box flexDirection="row" flexWrap="nowrap" width="100%" gap={GAP}>
       {fitted.map(({ cell, text }) => (
-        <Box key={cell.key} {...ROUNDED} position="relative" overflow="hidden" flexGrow={1} flexShrink={1} width={`${Math.floor(100 / cells.length)}%`} backgroundColor={EMPTY}>
+        <Box key={cell.key} {...OUTLINE} position="relative" overflow="hidden" flexGrow={1} flexShrink={1} width={`${Math.floor(100 / cells.length)}%`} backgroundColor={EMPTY}>
           {cell.pct != null
             ? <Box key="fill" position="absolute" top={0} bottom={0} left={0} width={`${Math.round(Math.max(0, Math.min(cell.pct, 100)))}%`} backgroundColor={TINT[colorFor(cell.pct)]} />
             : null}

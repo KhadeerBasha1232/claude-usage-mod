@@ -712,8 +712,9 @@ test('on the desktop each figure is a cell filled as far as it has got', async (
   expect(fills).toEqual([['12%', '#3fb95040'], ['92%', '#f8514959'], ['28%', '#3fb95040']])
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   expect(texts).toContain('279k of 1M')
-  // Rounded, which on the desktop takes a border, and in the full text color.
-  expect((await ui.find({ key: 'five_hour' } as any) as any)?.props.borderStyle).toBe('single')
+  // Outlined, which on the desktop also rounds it, and in the full text color.
+  const cell: any = await ui.find({ key: 'five_hour' } as any)
+  expect([cell?.props.borderStyle, cell?.props.borderColor]).toEqual(['single', '#8b949eb3'])
   for (const label of [/^5h$/, /^Week$/, /^Context$/, /^279k of 1M$/]) {
     const text: any = await ui.find({ type: 'Text', text: label })
     expect(text?.props.color).toBe('text')

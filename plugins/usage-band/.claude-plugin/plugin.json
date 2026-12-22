@@ -1,6 +1,6 @@
 {
   "name": "usage-band",
-  "version": "3.10.1",
+  "version": "3.10.2",
   "description": "Your Claude plan usage in one line above the prompt: 5-hour and weekly limits with reset times and a forecast, context window, model and session cost, with a details pane.",
   "author": {
     "name": "Khadeer Basha",
