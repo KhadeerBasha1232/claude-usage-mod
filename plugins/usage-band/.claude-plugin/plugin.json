@@ -1,7 +1,7 @@
 {
   "name": "usage-band",
-  "version": "3.7.0",
-  "description": "Your Claude plan usage in one line above the prompt: 5-hour and weekly limits with reset times, context window, model and session cost.",
+  "version": "3.8.0",
+  "description": "Your Claude plan usage in one line above the prompt: 5-hour and weekly limits with reset times and a forecast, context window, model and session cost, with a details pane.",
   "author": {
     "name": "Khadeer Basha",
     "url": "https://github.com/KhadeerBasha1232"
@@ -29,10 +29,28 @@
       "description": "Show a pop-up when the 5-hour or weekly limit reaches 80% and 95%, and when it resets.",
       "default": true
     },
+    "notifications": {
+      "type": "boolean",
+      "title": "Desktop notifications",
+      "description": "Also send a desktop notification when a limit reaches 95%, and when one you had an alert for resets. Needs limit alerts on.",
+      "default": true
+    },
     "pace": {
       "type": "boolean",
       "title": "Pace warning",
       "description": "Show ⚠ next to a limit you are using faster than its window is passing.",
+      "default": true
+    },
+    "forecast": {
+      "type": "boolean",
+      "title": "Forecast",
+      "description": "Show when a limit runs out at your recent pace, if that is before it resets, e.g. full ~3:40 PM.",
+      "default": true
+    },
+    "cache_timer": {
+      "type": "boolean",
+      "title": "Cache timer",
+      "description": "Say when a large chat's prompt cache is about to expire or has expired, after which the next message caches the conversation again.",
       "default": true
     },
     "compact_button": {
@@ -47,5 +65,6 @@
       "description": "Show what the last reply cost next to the session cost, e.g. $13.24 (+$0.41).",
       "default": true
     }
-  }
+  },
+  "types": "./types/index.d.ts"
 }

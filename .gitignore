@@ -2,3 +2,6 @@
 Thumbs.db
 node_modules/
 .claude/types/
+# Written by Claude Code for the editor
+plugins/*/.claude-plugin/types/
+plugins/*/tsconfig.json

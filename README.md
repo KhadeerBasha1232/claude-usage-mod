@@ -5,21 +5,27 @@ Your Claude plan usage, always visible: a one-line band **directly above the pro
 ![The usage band above the prompt in the Claude desktop app](docs/screenshot.png)
 
 ```
-◔ 5h 72% ⚠ resets 1:19 PM  │  ◑ Week 50% resets Sat 2:30 PM  │  ○ Context 40% 404k / 1M  │  Opus 5.5 · $13.24 (+$0.41)
+◕ 5h 72% ⚠ full ~11:40 AM resets 1:19 PM  │  ◑ Week 50% resets Sat 2:30 PM  │  ○ Context 40% 404k / 1M  │  Opus 5.5 · ≈$13.24 (+$0.41)
 ```
 
 - **5h**: your 5-hour session limit, with the time it resets
 - **Week**: your weekly limit, with its reset time
 - **Context**: how full this chat's context window is, in tokens
-- **Model** and this session's **cost** at API prices, with what the last reply added (you aren't charged this on a Pro/Max plan)
+- **Model** and this session's **cost**, estimated (`≈`) at API list prices, with what the last reply added (you aren't charged this on a Pro/Max plan)
 
 It also helps you stay ahead of your limits:
 
 - **Pace warning ⚠**: shown next to a limit you're using faster than its window is passing, so you know you'll run out before it resets.
-- **Limit alerts**: a pop-up when the 5-hour or weekly limit reaches 80% and 95%, and when it resets. Each shows once.
+- **Forecast**: when a limit would run out before it resets, the band says when: `full ~3:40 PM`. It follows your recent pace: the last hour for the 5-hour limit, the last two days for the weekly one.
+- **Limit alerts**: a pop-up when the 5-hour or weekly limit reaches 80% and 95%, and when it resets. Each shows once. At 95%, and when a limit you had an alert for resets, you also get a desktop notification, so you see it in another app.
+- **Cache timer**: Claude keeps your conversation cached for a while, which makes the next message cheaper. In a chat with 50k tokens or more to lose, the band says `cache until 3:40 PM` shortly before that ends, and `cache expired` after.
 - **Compact button**: appears in the band once the context window is over 70% full. Click it to compact the conversation.
 
 Each of these can be turned off in [Settings](#settings).
+
+### Details pane
+
+Run `/usage-band` to open a pane with more: each limit and its forecast, your 5-hour usage over the last 24 hours, your highest weekly figure for up to five weeks, what fills the context window, and what recent replies cost. Where there is no room for a pane, the command prints a short summary instead.
 
 Each figure has a small progress ring (pie glyphs `○ ◔ ◑ ◕ ●` in the terminal) that turns **yellow at 70%** and **red at 90%**. The band updates live: every 15 seconds, after each step Claude takes, and after every reply. It always shows every figure on one line: in a narrow window it writes the reset times as `↻ 1:19 PM`, tightens the spacing, and shortens the labels to `Wk` and `Ctx`. Nothing is hidden.
 
@@ -43,7 +49,7 @@ claude plugin marketplace add KhadeerBasha1232/claude-usage-mod
 claude plugin install usage-band@claude-usage-mod
 ```
 
-**Requires** Claude Code with mod support (v2.1.286 or later).
+**Requires** Claude Code with mod support (tested on v2.1.354).
 
 **Tip:** [turn on auto-update](#turn-on-auto-update-recommended) so you get new versions without doing anything.
 
@@ -51,15 +57,16 @@ claude plugin install usage-band@claude-usage-mod
 
 | Figure | Source |
 |---|---|
-| 5h / Week | Claude Code's own rate-limit figures, which give exact reset times. Claude Code only reports them in some sessions, and only after a reply, so the band **saves the last exact figures** and every chat on your computer reuses them. Until it has seen exact figures once, it falls back to the usage history the Claude desktop app keeps on your computer (`plan-usage-history.json`). |
-| Context, model, cost | Claude Code's session figures |
+| 5h / Week | Claude Code's own rate-limit figures, which give exact reset times. Claude Code only reports them in some sessions, and only after a reply, so the band **saves the last exact figures** and every chat on your computer reuses them. Until it has seen exact figures once, it falls back to the usage history the Claude desktop app keeps on your computer (`plan-usage-history.json`), in whichever of its data folders was written last. |
+| Context, model, cost, cache | Claude Code's session figures |
+| Forecast, history | Exact figures the band has seen, kept on your computer for five weeks, plus the app's usage history |
 
 Saved reset times stay exact: the weekly one rolls on a week at a time, and the percentage always comes from the newest reading. Only when the band has never seen exact figures are the reset times worked out from the app's history, marked with `~`:
 
 - **5-hour reset**: five hours from when the current window started filling (usually within a few minutes of the real time).
 - **Weekly reset**: detected from when your weekly figure dropped back down. The app only records usage while it's open, so a reset is often only noticed hours or days later. The band shows a detected time only once it can pin it down to within about 3 hours (it gets better as more weeks of history build up). Until then the weekly figure shows without a time. **For an exact time from day one, set `weekly_reset` (below).**
 
-The band only reads local files. It makes no network requests and never touches your credentials.
+The band only reads local files, and keeps its own history in Claude Code's plugin storage on your computer. It makes no network requests and never touches your credentials.
 
 ## Settings
 
@@ -67,6 +74,9 @@ The band only reads local files. It makes no network requests and never touches 
 |---|---|
 | `weekly_reset` | **Recommended.** Your weekly limit's reset time in local time, e.g. `Sat 14:30` or `Saturday 2:30 PM`. You can find it in Claude **Settings → Usage**. Leave empty to detect it automatically. |
 | `alerts` | Pop-ups at 80% and 95% and when a limit resets. On by default. |
+| `notifications` | Desktop notifications at 95% and on reset. Needs `alerts` on. On by default. |
+| `forecast` | When a limit runs out at your recent pace. On by default. |
+| `cache_timer` | The prompt cache notes. On by default. |
 | `pace` | The ⚠ pace warning. On by default. |
 | `compact_button` | The Compact button once the context is over 70% full. On by default. |
 | `reply_cost` | The last reply's cost next to the session cost. On by default. |

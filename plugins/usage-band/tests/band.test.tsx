@@ -6,6 +6,12 @@ const BAND = {
   props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 200 } as any,
 } as const
 
+// Stands for what Claude Code itself draws beneath the band.
+const ENGINE_DRAWS = ($: any, e: any) => {
+  const { Text } = $.ui.resolve(e)
+  return <Text>engine</Text>
+}
+
 test('engine limits show exact reset times, context, model and cost on one line', async ($, on) => {
   const in2h = new Date(Date.now() + 2 * 3_600_000 + 60_000).toISOString()
   on('session.usage', () => ({
@@ -20,7 +26,7 @@ test('engine limits show exact reset times, context, model and cost on one line'
     },
   }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
@@ -32,7 +38,7 @@ test('engine limits show exact reset times, context, model and cost on one line'
     expect(resets.some(t => t.endsWith(fiveHourTime) && !t.includes('~'))).toBe(true)
     expect(await ui.find({ type: 'Text', text: /^Week$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^82k \/ 200k$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Opus 5\.5 · \$2\.14$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Opus 5\.5 · ≈\$2\.14$/ })).toBeDefined()
     // A divider between each of the three figures and before the model and cost.
     expect((await ui.findAll({ type: 'Text', text: /^│$/ })).length).toBe(3)
     await ui.unmount()
@@ -56,7 +62,7 @@ test('falls back to the app usage file and estimates reset times', async ($, on)
       ],
     }),
   }))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^7%$/ })).toBeDefined()
@@ -76,7 +82,7 @@ test('an expired 5-hour window reads 0% and waits for the next message', async (
   on('fs.read', () => ({
     value: JSON.stringify({ version: 2, samples: [{ t: Date.now() - 6 * 3_600_000, u: { fh: 30, sd: 10 } }] }),
   }))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^0%$/ })).toBeDefined()
@@ -93,7 +99,7 @@ test('desktop draws SVG rings, the terminal draws pie glyphs', async ($, on) => 
     },
   }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const desk = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await desk.find({ type: 'Svg' } as any)).toBeDefined()
@@ -115,7 +121,7 @@ test('finds the app usage file on macOS', async ($, on) => {
   on('fs.read', (_$, e: any) => ({
     value: isMac(e.path) ? JSON.stringify({ version: 2, samples: [{ t: Date.now() - 60_000, u: { fh: 0, sd: 33 } }] }) : '',
   }) as any)
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^33%$/ })).toBeDefined()
@@ -129,7 +135,7 @@ test('the weekly_reset option gives an exact weekly reset time', { options: { we
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('env.get', () => ({ value: 'C:\AppData' }))
   on('fs.read', () => APP_FILE([{ t: Date.now() - 60_000, u: { fh: 0, sd: 46 } }]))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const resets = (await ui.findAll({ type: 'Text', text: /^resets / })).map(t => t.text)
@@ -152,7 +158,7 @@ test('without the option, the weekly reset is detected from the last drop', asyn
       { t: now - 60_000, u: { fh: 0, sd: 12 } },
     ]),
   )
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^12%$/ })).toBeDefined()
@@ -173,14 +179,14 @@ test('a narrow band shortens labels but keeps every figure on one line', async (
     },
   }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 50 } })
   expect(await ui.find({ type: 'Text', text: /^16%$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^34%$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /\$11\.15/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^340k\/1M$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Opus 5\.5·\$11\.15$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Opus 5\.5·≈\$11\.15$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Wk$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Ctx$/ })).toBeDefined()
   // Both reset times are still there, just marked "↻".
@@ -193,7 +199,7 @@ const APP_ONLY = (on: any, samples: unknown[]) => {
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('env.get', () => ({ value: 'C:\AppData' }))
   on('fs.read', () => APP_FILE(samples))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 }
 
 test('a drop seen only after a long gap gives no weekly time rather than a wrong one', async ($, on) => {
@@ -278,7 +284,7 @@ test('exact figures from one session are reused in a session that has none', asy
   on('env.get', () => ({ value: 'C:\AppData' }))
   // The app's own reading is older than the saved one, and its estimates are off.
   on('fs.read', () => APP_FILE([{ t: now - 3_600_000, org: 'a', u: { fh: 20, sd: 50 } }]))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const first = await $.ui.mount({ ...BAND, surface: 'desktop' }) // saves the exact figures
   await first.unmount()
@@ -306,7 +312,7 @@ test('a saved weekly reset that has passed rolls on a week, and the old week rea
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('env.get', () => ({ value: 'C:\AppData' }))
   on('fs.read', () => APP_FILE([{ t: now - 3 * 86_400_000, org: 'a', u: { fh: 0, sd: 88 } }])) // also last week
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^0%$/ })).toBeDefined()
@@ -320,7 +326,7 @@ test('a saved weekly reset that has passed rolls on a week, and the old week rea
 const ENGINE = (on: any, value: object) => {
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [], ...value } }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 }
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
 
@@ -347,7 +353,7 @@ test('alerts pop up once at 80%, and again when the limit resets', async ($, on)
     value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [{ kind: 'five_hour', percentUsed: pct, resetsAt }] },
   }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
 
   for (let i = 0; i < 2; i++) (await $.ui.mount({ ...BAND, surface: 'desktop' })).unmount()
   expect(toasts.filter(t => t.startsWith('5-hour limit at 83%')).length).toBe(1) // once, not per redraw
@@ -377,7 +383,7 @@ test('a context over 70% full offers a Compact button that compacts', async ($, 
   on('session.compact', () => (compacted++, { skip: 'test' }) as any)
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: percent * 10000, window: 1000000, percent }, rateLimits: [] } }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('ui.render', () => null as any)
+  on('ui.render', ENGINE_DRAWS)
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
     await ui.press({ key: 'compact' })
@@ -401,4 +407,197 @@ test('desktop rings are plain images, so redraws do not make them flicker', asyn
   expect(ring?.props?.isInteractive ?? ring?.isInteractive).toBeFalsy()
   expect(String(ring?.props?.alt ?? ring?.alt)).toContain('Weekly limit: 52% used')
   await ui.unmount()
+})
+
+// What an idle chat holds: its own last figures, however old.
+test("an idle chat shows the newer figures another chat saved, and doesn't overwrite them", async ($, on) => {
+  const store = STORE(on)
+  store.set('alerts', { fired: [], windows: {} })
+  store.set('rateLimits', { at: Date.now() - 60_000, limits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: inHours(3) }] })
+  ENGINE(on, { rateLimits: [{ kind: 'five_hour', percentUsed: 91, resetsAt: inHours(-2) }] })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^12%$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^91%$/ })).toBeUndefined()
+  expect((store.get('rateLimits') as any).limits[0].percentUsed).toBe(12)
+  await ui.unmount()
+})
+
+test('within one window the higher figure wins when their ages are unknown', async ($, on) => {
+  const store = STORE(on)
+  const resetsAt = inHours(3)
+  store.set('rateLimits', { at: Date.now() - 60_000, limits: [{ kind: 'five_hour', percentUsed: 40, resetsAt }] })
+  ENGINE(on, { rateLimits: [{ kind: 'five_hour', percentUsed: 25, resetsAt }] })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^40%$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test("a 5-hour window that ended reads 0% and says it reset, even with nothing newer", async ($, on) => {
+  const store = STORE(on)
+  const toasts: string[] = []
+  const notices: string[] = []
+  on('ui.toast', (_$: any, e: any) => (toasts.push(e.text), { value: undefined }) as any)
+  on('ui.notify', (_$: any, e: any) => (notices.push(e.text), { value: { isSent: true, channel: 'client' } }) as any)
+  const ended = Date.now() - 60_000
+  store.set('alerts', { fired: [`five_hour:${Math.round(ended / 3_600_000)}:95`], windows: { five_hour: ended } })
+  ENGINE(on, { rateLimits: [{ kind: 'five_hour', percentUsed: 97, resetsAt: new Date(ended).toISOString() }] })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^0%$/ })).toBeDefined()
+  expect(toasts).toEqual(['5-hour limit has reset'])
+  expect(notices).toEqual(['5-hour limit has reset'])
+  await ui.unmount()
+})
+
+test('95% sends a desktop notification, 80% only a pop-up', async ($, on) => {
+  STORE(on)
+  const notices: string[] = []
+  on('ui.toast', () => ({ value: undefined }) as any)
+  on('ui.notify', (_$: any, e: any) => (notices.push(e.text), { value: { isSent: true, channel: 'client' } }) as any)
+  ENGINE(on, {
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 96, resetsAt: inHours(1) },
+      { kind: 'seven_day', percentUsed: 82, resetsAt: inHours(20) },
+    ],
+  })
+  await (await $.ui.mount({ ...BAND, surface: 'desktop' })).unmount()
+  expect(notices.length).toBe(1)
+  expect(notices[0]).toContain('5-hour limit at 96%')
+})
+
+test("finds the usage file in the desktop app's new Windows folder, newest first", async ($, on) => {
+  const slash = (p: string) => p.split('\\').join('/')
+  const isNew = (p: string) => slash(p).endsWith('/Local/Claude-Data/claude_x/plan-usage-history.json')
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('env.get', (_$: any, e: any) => ({ value: e.name === 'APPDATA' ? 'C:\\Roaming' : e.name === 'LOCALAPPDATA' ? 'C:\\Local' : undefined }) as any)
+  on('fs.list', () => ({
+    value: [
+      { name: 'README.txt', kind: 'file', size: 1, mtimeMs: 1, isLink: false },
+      { name: 'claude_x', kind: 'dir', size: 0, mtimeMs: 0, isLink: false },
+    ],
+  }) as any)
+  on('fs.stat', (_$: any, e: any) => ({ value: { kind: 'file', size: 1, mtimeMs: isNew(e.path) ? 200 : 100, isLink: false } }) as any)
+  on('fs.read', (_$: any, e: any) => APP_FILE([{ t: Date.now() - 60_000, u: { fh: 0, sd: isNew(e.path) ? 33 : 77 } }]) as any)
+  on('ui.render', ENGINE_DRAWS)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^33%$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+test('a limit that runs out before its reset says when', async ($, on) => {
+  STORE(on)
+  // An hour in and 50% used: full in another hour, three hours before the reset.
+  ENGINE(on, { rateLimits: [{ kind: 'five_hour', percentUsed: 50, resetsAt: inHours(4) }] })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const text = (await ui.find({ type: 'Text', text: /^full ~/ }))?.text
+  expect([at(Date.now() + 3_600_000), at(Date.now() + 3_540_000)].some(t => text?.endsWith(t))).toBe(true)
+  await ui.unmount()
+})
+
+test('the forecast follows the last hour, not the whole window', async ($, on) => {
+  const store = STORE(on)
+  // 50% in the first two hours, then only 2% in the last: it lasts until the reset.
+  store.set('history', { five_hour: [[Date.now() - 3_660_000, 50]] })
+  ENGINE(on, { rateLimits: [{ kind: 'five_hour', percentUsed: 52, resetsAt: inHours(2) }] })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^full/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the forecast can be turned off', { options: { forecast: false } }, async ($, on) => {
+  STORE(on)
+  ENGINE(on, { rateLimits: [{ kind: 'five_hour', percentUsed: 50, resetsAt: inHours(4) }] })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^full/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the cache timer speaks up only near the end, and only for a large chat', async ($, on) => {
+  STORE(on)
+  let promptCache: any
+  on('session.usage', () => ({
+    value: { startedAt: 0, context: { tokens: 164000, window: 1000000, percent: 16 }, rateLimits: [], promptCache },
+  }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('ui.render', ENGINE_DRAWS)
+  const note = async () => {
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    const text = (await ui.find({ type: 'Text', text: /^cache/ }))?.text
+    await ui.unmount()
+    return text
+  }
+  const min = 60_000
+  promptCache = { isWarm: true, ttl: '1h', expiresAt: Date.now() + 40 * min, recacheTokens: 164000 }
+  expect(await note()).toBeUndefined()
+  promptCache = { ...promptCache, expiresAt: Date.now() + 5 * min }
+  expect(await note()).toBe(`cache until ${at(promptCache.expiresAt)}`)
+  promptCache = { ...promptCache, isWarm: false, expiresAt: Date.now() - min }
+  expect(await note()).toBe('cache expired')
+  promptCache = { ...promptCache, recacheTokens: 9000 }
+  expect(await note()).toBeUndefined()
+})
+
+test('the pane shows limits, history, weeks, context and replies on every surface', async ($, on) => {
+  const store = STORE(on)
+  const now = Date.now()
+  store.set('history', {
+    five_hour: [[now - 9 * 3_600_000, 20], [now - 8 * 3_600_000, 64], [now - 40 * 60_000, 30]],
+    seven_day: [[now - 9 * 86_400_000, 88], [now - 3_600_000, 18]],
+  })
+  let usd = 1
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: {
+        tokens: 82000, window: 200000, percent: 41,
+        breakdown: { categories: [
+          { name: 'Messages', tokens: 60000, kind: 'used', color: 'x', isDeferred: false },
+          { name: 'Free space', tokens: 118000, kind: 'free', color: 'x', isDeferred: false },
+        ] },
+      },
+      rateLimits: [
+        { kind: 'five_hour', percentUsed: 50, resetsAt: inHours(4) },
+        { kind: 'seven_day', percentUsed: 20, resetsAt: inHours(100) },
+      ],
+      cost: { usd },
+    },
+  }) as any)
+  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }) as any)
+  on('turn.complete', (_$: any, e: any) => ({ text: e.answer }) as any)
+  on('ui.render', ENGINE_DRAWS)
+
+  const turn = { turnId: 't1' }
+  await $.turn.start({ text: 'hi', ...turn } as any)
+  usd = 1.5
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer', ...turn } as any)
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({
+      plugin: 'usage-band', component: 'Pane', requestId: 'usage-band', surface,
+      props: { title: 'Usage', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    } as any)
+    const texts = (await ui.findAll({ type: 'Text' })).map((t: any) => t.text).join('\n')
+    expect(texts).toContain('5-hour limit')
+    expect(texts).toContain('At this pace, full about')
+    expect(texts).toContain('Highest 64%')
+    expect(texts).toContain('88%') // last week
+    expect(texts).toContain('Messages')
+    expect(texts).not.toContain('Free space')
+    expect(texts).toContain('This session, ≈$1.50')
+    expect(texts).toContain('≈$0.50') // the reply
+    await ui.unmount()
+  }
+})
+
+test('/usage-band opens the pane, or prints a summary where there is none', async ($, on) => {
+  STORE(on)
+  ENGINE(on, { rateLimits: [{ kind: 'seven_day', percentUsed: 20, resetsAt: inHours(100) }] })
+  let isPlaced = true
+  on('ui.open', () => ({ value: isPlaced ? { isPlaced } : { isPlaced, reason: 'no-surface' } }) as any)
+  const run = async () => (await $.command.run({ command: 'usage-band', args: '' } as any)).text
+  expect(await run()).toBe('Usage pane opened.')
+  isPlaced = false
+  expect(await run()).toContain('Weekly limit: 20% used · resets')
 })

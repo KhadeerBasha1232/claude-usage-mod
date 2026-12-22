@@ -8,7 +8,7 @@
     {
       "name": "usage-band",
       "source": "./plugins/usage-band",
-      "description": "Your Claude plan usage in one line above the prompt: 5-hour and weekly limits with reset times, context window, model and session cost.",
+      "description": "Your Claude plan usage in one line above the prompt: 5-hour and weekly limits with reset times and a forecast, context window, model and session cost, with a details pane.",
       "category": "productivity"
     }
   ]

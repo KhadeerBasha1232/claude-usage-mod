@@ -1,300 +1,67 @@
+import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
+
+import type { Reply } from '../types'
+import { colorFor, compact, pieGlyph, prettyModel, ringSvg, usd } from './format'
+import {
+  addToHistory, allPoints, appLimits, appSamples, clock, forecast, HISTORY_KEY, HOUR, isAhead, mergeReadings, NAMES, PERIOD,
+  SAVED_KEY, usageFileTime, weeklyPeaks, withSaved,
+} from './limits'
+import type { AppSample, History, Limit, Saved } from './limits'
+import { drawPane } from './pane'
 
 // One line above the prompt with every usage figure:
 //
-//   ◔ 5h 7% resets 1:19 PM  │  ◑ Week 46% resets Sat 2:30 PM  │  ○ Context 16% 164k / 1M  │  Opus 5.5 · $2.14
+//   ◔ 5h 7% resets 1:19 PM  │  ◑ Week 46% resets Sat 2:30 PM  │  ○ Context 16% 164k / 1M  │  Opus 5.5 · ≈$2.14
 //
-// The rings are SVG on the desktop and pie glyphs in the terminal.
-//
-// Plan limits come from the engine when it has them (exact reset times). Desktop
-// sessions often get none, so we fall back to the app's own usage samples and
-// work the reset times out: the 5-hour window runs five hours from when it
-// started filling, and the weekly window resets at the same moment every week,
-// taken from the `weekly_reset` option or detected from where the weekly figure
-// last dropped.
+// and, with /usage-band, a pane with the details. The rings are SVG on the desktop
+// and pie glyphs in the terminal. limits.ts says where the figures come from.
 
-const HOUR = 3_600_000
-const FIVE_HOURS = 5 * HOUR
-const WEEK = 7 * 24 * HOUR
-const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
-
-
-type Limit = { key: string; label: string; pct: number; resetsAt?: number; isEstimate?: boolean; readAt?: number }
-type AppSample = { t: number; org?: string; u: { fh?: number; sd?: number } }
-
-function colorFor(pct: number) {
-  if (pct >= 90) return 'red'
-  if (pct >= 70) return 'yellow'
-  return 'green'
-}
-
-const RING_HEX: Record<string, string> = { green: '#3fb950', yellow: '#d29922', red: '#f85149' }
-
-// A small progress ring for the desktop, which draws SVG. It's drawn as a plain
-// image: an interactive one reloads, and flickers, every time the band redraws.
-function ringSvg(pct: number) {
-  const r = 5.5
-  const c = 2 * Math.PI * r
-  const on = (Math.max(0, Math.min(pct, 100)) / 100) * c
-  const stroke = RING_HEX[colorFor(pct)]
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14">` +
-    `<circle cx="7" cy="7" r="${r}" fill="none" stroke="#8b949e" stroke-opacity="0.3" stroke-width="2"/>` +
-    `<circle cx="7" cy="7" r="${r}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" ` +
-    `stroke-dasharray="${on.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 7 7)"/>` +
-    `</svg>`
-  )
-}
-
-// The terminal can't draw SVG, so it gets a pie glyph.
-function pieGlyph(pct: number) {
-  if (pct < 12.5) return '○'
-  if (pct < 37.5) return '◔'
-  if (pct < 62.5) return '◑'
-  if (pct < 87.5) return '◕'
-  return '●'
-}
-
-function clock(at: number, now: number) {
-  const d = new Date(at)
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  if (d.toDateString() === new Date(now).toDateString()) return time
-  return `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`
-}
-
-function compact(n: number) {
-  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1000) return `${Math.round(n / 1000)}k`
-  return `${n}`
-}
-
-// The next moment matching a weekly time such as "Sat 14:30", "saturday 2:30 pm"
-// or "Sat 2pm", in local time; undefined when the text doesn't read as one.
-function prettyModel(id: string) {
-  const m = id.replace(/\[.*\]$/, '').match(/claude-([a-z]+)-(\d+)(?:-(\d+))?/)
-  if (!m) return id
-  const name = m[1][0].toUpperCase() + m[1].slice(1)
-  return m[3] && m[3].length <= 2 ? `${name} ${m[2]}.${m[3]}` : `${name} ${m[2]}`
-}
-
-function nextConfiguredReset(text: string, now: number) {
-  const m = text.trim().toLowerCase().match(/^([a-z]{3})[a-z]*\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/)
-  if (!m) return undefined
-  const day = DAYS.indexOf(m[1])
-  let hour = Number(m[2])
-  const minute = Number(m[3] ?? 0)
-  if (day < 0 || minute > 59) return undefined
-  if (m[4]) {
-    if (hour < 1 || hour > 12) return undefined
-    hour = (hour % 12) + (m[4] === 'pm' ? 12 : 0)
-  } else if (hour > 23) {
-    return undefined
-  }
-  const at = new Date(now)
-  at.setHours(hour, minute, 0, 0)
-  at.setDate(at.getDate() + ((day - at.getDay() + 7) % 7))
-  if (at.getTime() <= now) at.setDate(at.getDate() + 7)
-  return at.getTime()
-}
-
-// The weekly figure falls back to near zero when its window resets, somewhere
-// between the reading before the drop and the one after. The app only samples
-// while it's open, so that gap can be days: each drop gives a window the reset
-// fell in, and since the reset repeats weekly, overlapping the windows of every
-// drop narrows it down. A time is only given once that's within a few hours.
-const DETECT_PRECISION = 3 * HOUR
-
-function nextDetectedReset(samples: AppSample[], now: number) {
-  const windows: Array<[number, number]> = []
-  for (let i = 1; i < samples.length; i++) {
-    const prev = samples[i - 1].u.sd, cur = samples[i].u.sd
-    if (prev != null && cur != null && prev - cur >= 5 && cur <= prev / 2) {
-      windows.push([samples[i - 1].t, samples[i].t])
-    }
-  }
-  if (!windows.length) return undefined
-
-  // Start from the latest drop and narrow it with the earlier ones, each moved
-  // forward by whole weeks; one that doesn't overlap is ignored.
-  let [lo, hi] = windows[windows.length - 1]
-  for (const [l, h] of windows.slice(0, -1)) {
-    const shift = Math.round((hi - h) / WEEK) * WEEK
-    const nlo = Math.max(lo, l + shift), nhi = Math.min(hi, h + shift)
-    if (nlo <= nhi) [lo, hi] = [nlo, nhi]
-  }
-  if (hi - lo > DETECT_PRECISION) return undefined
-
-  const resetAt = (lo + hi) / 2
-  return resetAt + Math.ceil((now - resetAt) / WEEK) * WEEK
-}
-
-// The current 5-hour window started where the latest run of non-zero readings
-// began: after a zero reading, a drop, or a gap longer than a window.
-function fiveHourStart(samples: AppSample[]) {
-  let i = samples.length - 1
-  if (!(samples[i]?.u.fh! > 0)) return undefined
-  while (i > 0) {
-    const prev = samples[i - 1], cur = samples[i]
-    const restarted = !(prev.u.fh! > 0) || prev.u.fh! > cur.u.fh! || cur.t - prev.t > FIVE_HOURS
-    if (restarted) {
-      // A zero reading shortly before is the closest we have to the first message.
-      return !(prev.u.fh! > 0) && cur.t - prev.t < 30 * 60_000 ? prev.t : cur.t
-    }
-    i--
-  }
-  return samples[0].t
-}
-
-// Where the desktop app keeps its usage samples: %APPDATA%\Claude on Windows,
-// ~/Library/Application Support/Claude on macOS, ~/.config/Claude on Linux.
-async function usageFilePath($: any) {
-  const appData = await $.env.get('APPDATA').catch(() => undefined)
-  if (appData) return `${appData}\\Claude\\plan-usage-history.json`
-  const home = await $.env.get('HOME').catch(() => undefined)
-  if (!home) throw new Error('no home directory')
-  for (const dir of [`${home}/Library/Application Support/Claude`, `${home}/.config/Claude`]) {
-    if (await $.fs.exists(`${dir}/plan-usage-history.json`)) return `${dir}/plan-usage-history.json`
-  }
-  throw new Error('no usage file')
-}
-
-async function appLimits($: any, now: number, weeklyReset: string): Promise<Limit[]> {
-  try {
-    const json = JSON.parse(await $.fs.read(await usageFilePath($)))
-    const all: AppSample[] = (json.samples ?? []).filter((s: AppSample) => s && s.u)
-    const last = all[all.length - 1]
-    if (!last) return []
-    // The file can hold readings from more than one account: keep the current one's.
-    const samples = all.filter(s => s.org === last.org)
-
-    const limits: Limit[] = []
-
-    if (last.u.fh != null) {
-      const start = fiveHourStart(samples)
-      const resetsAt = start != null ? start + FIVE_HOURS : undefined
-      const isExpired = resetsAt == null || resetsAt <= now
-      limits.push({
-        key: 'five_hour',
-        label: '5h',
-        pct: isExpired ? 0 : last.u.fh,
-        resetsAt: isExpired ? undefined : resetsAt,
-        isEstimate: true,
-        readAt: last.t,
-      })
-    }
-
-    if (last.u.sd != null) {
-      const configured = weeklyReset ? nextConfiguredReset(weeklyReset, now) : undefined
-      const resetsAt = configured ?? nextDetectedReset(samples, now)
-      // A reading from before the last weekly reset belongs to the old week.
-      const isStale = resetsAt != null && last.t < resetsAt - WEEK
-      limits.push({
-        key: 'seven_day',
-        label: 'Week',
-        pct: isStale ? 0 : last.u.sd,
-        resetsAt,
-        isEstimate: configured == null,
-        readAt: last.t,
-      })
-    }
-
-    return limits
-  } catch {
-    return []
-  }
-}
-
-// The last exact figures Claude Code reported, kept in the store every session
-// on this machine shares: Claude Code only reports them in some sessions, and
-// only after a reply, so the others borrow them.
-type Saved = { at: number; limits: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }
-const SAVED_KEY = 'rateLimits'
-const PERIOD: Record<string, number> = { five_hour: FIVE_HOURS, seven_day: WEEK }
-
-// An exact reset that has passed moves on by whole windows for the weekly
-// limit; a passed 5-hour reset says nothing about the next window.
-function rollForward(kind: string, resetsAt: number, now: number) {
-  if (resetsAt > now) return resetsAt
-  return kind === 'seven_day' ? resetsAt + Math.ceil((now - resetsAt) / WEEK) * WEEK : undefined
-}
-
-// Saved exact reset times win over estimated ones. The percentage is the newest
-// reading of the current window: the saved one, or the app's if it's newer, or
-// zero when the window has reset since either was taken.
-function withSaved(saved: Saved | undefined, app: Limit[], now: number): Limit[] {
-  if (!saved?.limits?.length) return app
-  const kinds = ORDER.filter(k => app.some(a => a.key === k) || saved.limits.some(l => l.kind === k))
-  const out: Limit[] = []
-  for (const kind of kinds) {
-    const a = app.find(l => l.key === kind)
-    const s = saved.limits.find(l => l.kind === kind)
-    const exact = s?.resetsAt ? rollForward(kind, Date.parse(s.resetsAt), now) : undefined
-    if (s == null || exact == null) {
-      if (a) out.push(a)
-      continue
-    }
-    const windowStart = exact - (PERIOD[kind] ?? WEEK)
-    const readings = [
-      { pct: s.percentUsed, at: saved.at },
-      ...(a?.readAt != null ? [{ pct: a.pct, at: a.readAt }] : []),
-    ].filter(r => r.at >= windowStart)
-    const newest = readings.sort((x, y) => y.at - x.at)[0]
-    out.push({ key: kind, label: LABELS[kind] ?? kind, pct: newest ? newest.pct : 0, resetsAt: exact })
-  }
-  return out
-}
-
-// What the band shows can change between turns only when the app's usage file
-// changes, another chat saves exact figures, or a reset time passes.
-async function changeSignature($: any, nextResetAt: number) {
-  let file = 0
-  try {
-    file = (await $.fs.stat(await usageFilePath($))).mtimeMs
-  } catch {}
-  const saved = ((await $.store.get(SAVED_KEY).catch(() => undefined)) as Saved | undefined)?.at ?? 0
-  return `${file}:${saved}:${Date.now() >= nextResetAt}`
-}
-
-const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'Week', spend_limit: 'Spend' }
-const ORDER = ['five_hour', 'seven_day', 'spend_limit']
-const NAMES: Record<string, string> = { five_hour: '5-hour limit', seven_day: 'Weekly limit', spend_limit: 'Spend limit' }
-
-// Using a limit faster than its window is passing: at least 20% used, and more
-// than 15 points ahead of the share of the window that has gone by.
-function isAhead(l: Limit, now: number) {
-  const period = PERIOD[l.key]
-  if (l.resetsAt == null || period == null || l.pct < 20) return false
-  const elapsed = Math.min(1, Math.max(0, 1 - (l.resetsAt - now) / period))
-  return l.pct / 100 > elapsed + 0.15
-}
+const PANE = 'usage-band'
+const replies = atom({ plugin: 'usage-band', key: 'replies' } as const, [], { shape: 'replies-1' })
 
 // Pop-ups when a limit crosses 80% and 95%, and when one resets. Each fires once
 // per window, remembered in the store every session shares so two open chats
-// don't both show it.
+// don't both show it. The ones worth leaving another app for, 95% and the reset of
+// a limit that had an alert, are desktop notifications too.
 type Alerts = { fired: string[]; windows: Record<string, number> }
 const ALERTS_KEY = 'alerts'
 const THRESHOLDS = [95, 80]
 
-async function raiseAlerts($: any, limits: Limit[], now: number) {
+async function raiseAlerts($: any, limits: Limit[], now: number, canNotify: boolean) {
   const state = ((await $.store.get(ALERTS_KEY).catch(() => undefined)) ?? { fired: [], windows: {} }) as Alerts
+  const notify = async (key: string, text: string) => {
+    // Claude Code versions before notifications have no such call.
+    if (canNotify) await $.ui.notify(text, { title: 'Claude usage', key })
+  }
   let changed = false
   for (const l of limits) {
-    if (l.resetsAt == null || PERIOD[l.key] == null) continue
+    if (PERIOD[l.key] == null) continue
     const name = NAMES[l.key] ?? l.label
+    const windowId = (at: number) => `${l.key}:${Math.round(at / HOUR)}:`
 
-    // The window moved on since we last looked: it has reset.
+    // The window we last saw is over: it has reset, whether or not a new one began.
     const prev = state.windows[l.key]
-    if (prev == null || Math.abs(prev - l.resetsAt) > 30 * 60_000) {
-      if (prev != null && prev <= now && l.resetsAt > prev) $.ui.toast(`${name} has reset`)
+    if (prev != null && prev <= now && (l.resetsAt == null || l.resetsAt > prev + HOUR / 2)) {
+      $.ui.toast(`${name} has reset`)
+      if (state.fired.some(id => id.startsWith(windowId(prev)))) await notify(`${l.key}-reset`, `${name} has reset`).catch(() => {})
+      delete state.windows[l.key]
+      changed = true
+    }
+    if (l.resetsAt == null) continue
+    const seen = state.windows[l.key]
+    if (seen == null || Math.abs(seen - l.resetsAt) > HOUR / 2) {
       state.windows[l.key] = l.resetsAt
       changed = true
     }
 
     // Name the window by the hour it resets in, so small shifts in an estimate don't re-fire.
     const crossed = THRESHOLDS.find(t => l.pct >= t)
-    const id = crossed && `${l.key}:${Math.round(l.resetsAt / HOUR)}:${crossed}`
+    const id = crossed && `${windowId(l.resetsAt)}${crossed}`
     if (id && !state.fired.includes(id)) {
-      $.ui.toast(`${name} at ${Math.round(l.pct)}% · resets ${clock(l.resetsAt, now)}`, { timeoutMs: 8000 })
+      const text = `${name} at ${Math.round(l.pct)}% · resets ${clock(l.resetsAt, now)}`
+      $.ui.toast(text, { timeoutMs: 8000 })
+      if (crossed === 95) await notify(`${l.key}-full`, text).catch(() => {})
       state.fired = [...state.fired, id].slice(-40)
       changed = true
     }
@@ -302,42 +69,146 @@ async function raiseAlerts($: any, limits: Limit[], now: number) {
   if (changed) await $.store.set(ALERTS_KEY, state).catch(() => {})
 }
 
+// The prompt cache keeps the conversation cheap to send again until it expires.
+// Only worth a word when there's a lot to lose, close to the end or after it.
+const CACHE_WORTH = 50_000
+type Cache = { phase: 'soon' | 'expired'; at: number; tokens: number; ttl: string }
+
+function cacheState(usage: any, now: number): Cache | undefined {
+  const c = usage.promptCache
+  const tokens = c?.recacheTokens ?? 0
+  if (c?.expiresAt == null || tokens < CACHE_WORTH) return undefined
+  if (c.expiresAt <= now) return { phase: 'expired', at: c.expiresAt, tokens, ttl: c.ttl }
+  const lead = (c.ttl === '1h' ? 10 : 1) * 60_000
+  return c.expiresAt - now <= lead ? { phase: 'soon', at: c.expiresAt, tokens, ttl: c.ttl } : undefined
+}
+
+type Current = { usage: any; now: number; limits: Array<Limit & { fullAt?: number }>; samples: AppSample[]; history: History; cache?: Cache }
+
+// What the hooks remember between calls, with the settings they read.
+type Memory = {
+  weeklyReset: string
+  showAlerts: boolean
+  canNotify: boolean
+  showForecast: boolean
+  showCache: boolean
+  // This chat's own limits as last seen, and when they were read: known only once
+  // they change or a response has just come, since they may have been old when the
+  // mod loaded.
+  own?: string
+  ownAt?: number
+  hasNewResponse: boolean
+  // The next moment the band changes by itself: a reset, or a forecast lapsing.
+  nextChangeAt: number
+  isTurnRunning: boolean
+  toldCache: number
+  queue: Promise<unknown>
+}
+
+async function readCurrent($: any, m: Memory): Promise<Current> {
+  const now = Date.now()
+  const usage = await $.session.usage()
+  const limitsNow = usage.rateLimits ?? []
+  const seen = JSON.stringify(limitsNow)
+  const isNew = m.own !== undefined && seen !== m.own
+  if (isNew || (m.hasNewResponse && limitsNow.length && now - (m.ownAt ?? 0) > 60_000)) m.ownAt = now
+  m.own = seen
+  m.hasNewResponse = false
+
+  const stored = (await $.store.get(SAVED_KEY).catch(() => undefined)) as Saved | undefined
+  const { saved, isChanged } = mergeReadings(stored, limitsNow, m.ownAt, now)
+  let history = ((await $.store.get(HISTORY_KEY).catch(() => undefined)) ?? {}) as History
+  if (isChanged) {
+    history = addToHistory(history, saved, now)
+    await $.store.set(SAVED_KEY, saved).catch(() => {})
+    await $.store.set(HISTORY_KEY, history).catch(() => {})
+  }
+
+  const samples = await appSamples($)
+  const changes: number[] = []
+  const limits = withSaved(saved, appLimits(samples, now, m.weeklyReset), now).map(l => {
+    if (l.resetsAt != null) changes.push(l.resetsAt)
+    const f = m.showForecast ? forecast(l, history[l.key] ?? [], now) : undefined
+    if (f) changes.push(f.until)
+    return { ...l, fullAt: f?.fullAt }
+  })
+  m.nextChangeAt = Math.min(Infinity, ...changes.filter(t => t > now))
+  if (m.showAlerts) await raiseAlerts($, limits, now, m.canNotify)
+
+  return { usage, now, limits, samples, history, cache: m.showCache && !m.isTurnRunning ? cacheState(usage, now) : undefined }
+}
+
+// One at a time, so two redraws close together don't both raise an alert.
+function current($: any, m: Memory): Promise<Current> {
+  const run = m.queue.then(() => readCurrent($, m))
+  m.queue = run.catch(() => {})
+  return run
+}
+
+async function signature($: any, m: Memory) {
+  const now = Date.now()
+  const saved = ((await $.store.get(SAVED_KEY).catch(() => undefined)) as Saved | undefined)?.at ?? 0
+  const cache = m.showCache && !m.isTurnRunning ? cacheState(await $.session.usage(), now) : undefined
+  // A five-minute cache runs out after nearly every reply: only the long one gets a pop-up.
+  if (cache?.phase === 'soon' && cache.ttl === '1h' && cache.at !== m.toldCache) {
+    m.toldCache = cache.at
+    $.ui.toast(`Prompt cache expires at ${clock(cache.at, now)}: after that, your next message caches ${compact(cache.tokens)} tokens again`, { timeoutMs: 8000 })
+  }
+  return `${await usageFileTime($)}:${saved}:${now >= m.nextChangeAt}:${cache?.phase}:${cache?.at}`
+}
+
 export const register: Register = (on, options) => {
-  // What this session last saved, so an unchanged reading isn't written again.
-  let lastSaved = ''
-  const weeklyReset = String((options as any)?.weekly_reset ?? '')
   // Every extra is on unless its option is set to false.
   const isOn = (name: string) => (options as any)?.[name] !== false
-  const showAlerts = isOn('alerts')
   const showPace = isOn('pace')
   const showCompact = isOn('compact_button')
   const showReplyCost = isOn('reply_cost')
+  const m: Memory = {
+    weeklyReset: String((options as any)?.weekly_reset ?? ''),
+    showAlerts: isOn('alerts'),
+    canNotify: isOn('notifications'),
+    showForecast: isOn('forecast'),
+    showCache: isOn('cache_timer'),
+    hasNewResponse: false,
+    nextChangeAt: Infinity,
+    isTurnRunning: false,
+    toldCache: 0,
+    queue: Promise.resolve(),
+  }
 
-  // What the session had cost when the current reply started, and what the last
-  // finished reply added.
+  // What the session had cost when the current reply started.
   let turnStartCost: number | undefined
-  let lastReplyCost: number | undefined
 
   on('turn.start', async ($, e, next) => {
-    turnStartCost = (await $.session.usage()).cost?.usd
+    // A subagent's run is part of the reply that started it.
+    if ((e as any).agentId == null) {
+      m.isTurnRunning = true
+      turnStartCost = (await $.session.usage()).cost?.usd
+      $.ui.invalidate('ui.render')
+    }
     return next(e)
   })
 
   // Between turns, check every 15 seconds whether anything the band shows has
   // changed, and redraw only then: a redraw rebuilds the rings, which flickers
   // on the desktop. What can change without a turn: the app's usage file, the
-  // exact figures another chat saved, and a reset time passing.
+  // exact figures another chat saved, the prompt cache, and time passing.
   let lastSignature = ''
-  let nextResetAt = Infinity
 
   on('session.start', async ($, e, next) => {
-    lastSignature = await changeSignature($, nextResetAt)
+    try {
+      await $.command.register({ name: 'usage-band', description: 'Show your plan usage, history, context and costs in a pane', immediate: true })
+    } catch {}
+    try {
+      m.own = JSON.stringify((await $.session.usage()).rateLimits ?? [])
+    } catch {}
+    lastSignature = await signature($, m).catch(() => '')
     $.clock.every(15_000, async () => {
-      const now = await changeSignature($, nextResetAt)
-      if (now !== lastSignature) {
-        lastSignature = now
-        $.ui.invalidate('ui.render')
-      }
+      if ((await signature($, m)) === lastSignature) return
+      // Read here too, so alerts still come while the band isn't being drawn.
+      await current($, m).catch(() => {})
+      lastSignature = await signature($, m)
+      $.ui.invalidate('ui.render')
     })
     return next(e)
   })
@@ -351,50 +222,74 @@ export const register: Register = (on, options) => {
   // Mid-turn, each tool call follows a fresh model response, so the context
   // figure has moved: redraw then too instead of waiting for the turn to end.
   on('tool.call', async ($, e, next) => {
+    m.hasNewResponse = true
     const result = await next(e)
     $.ui.invalidate('ui.render')
     return result
   })
 
   on('turn.complete', async ($, e, next) => {
-    const cost = (await $.session.usage()).cost?.usd
-    if (cost != null && turnStartCost != null && cost > turnStartCost) lastReplyCost = cost - turnStartCost
+    if ((e as any).agentId == null) {
+      m.isTurnRunning = false
+      m.hasNewResponse = e.reason === 'answer'
+      const cost = (await $.session.usage()).cost?.usd
+      if (cost != null && turnStartCost != null && cost > turnStartCost) {
+        const reply: Reply = { at: Date.now(), cost: cost - turnStartCost, output: e.usage?.output_tokens }
+        await update($, replies, list => [...list, reply].slice(-50)).catch(() => {})
+      }
+    }
     $.ui.invalidate('ui.render')
     return next(e)
+  })
+
+  on('command.run', { command: 'usage-band' }, async $ => {
+    const opened = await $.ui.open({ id: PANE, title: 'Usage' }).catch(() => undefined)
+    const { limits, usage, now } = await current($, m)
+    const lines = limits.map(l => [
+      `${NAMES[l.key] ?? l.label}: ${Math.round(l.pct)}% used`,
+      l.resetsAt != null ? `resets ${l.isEstimate ? 'about ' : ''}${clock(l.resetsAt, now)}` : '',
+      l.fullAt != null ? `at this pace, full about ${clock(l.fullAt, now)}` : '',
+    ].filter(Boolean).join(' · '))
+    if (usage.context?.percent != null) lines.push(`Context: ${usage.context.percent}% full`)
+    if (usage.cost?.usd != null) lines.push(`This session: ${usd(usage.cost.usd)}`)
+    // The summary is for the person, so it stays out of the model's context.
+    return { text: opened?.isPlaced ? 'Usage pane opened.' : lines.join('\n') || 'Usage appears after the first reply.', isTextDisplayOnly: true }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { now, limits, samples, history, usage, cache } = await current($, m)
+    const breakdown = (await $.session.usage({ breakdown: 'summary' }).catch(() => undefined))?.context.breakdown
+    const weekly = limits.find(l => l.key === 'seven_day')
+    // The history ends with the reading the limits above show.
+    const points = (kind: 'five_hour' | 'seven_day') => {
+      const l = limits.find(l => l.key === kind)
+      return [...allPoints(history, samples, kind), ...(l?.readAt != null ? [[l.readAt, l.pct] as [number, number]] : [])]
+        .sort((x, y) => x[0] - y[0])
+    }
+    const expiresAt = usage.promptCache?.expiresAt
+    return drawPane($.ui.resolve(e), e, {
+      now,
+      limits,
+      fiveHour: points('five_hour'),
+      weeks: weekly?.resetsAt != null ? weeklyPeaks(points('seven_day'), weekly.resetsAt, now) : [],
+      context: {
+        ...usage.context,
+        categories: (breakdown?.categories ?? []).filter(c => c.kind === 'used' && c.tokens > 0),
+      },
+      cache: cache?.phase === 'expired'
+        ? `Prompt cache expired: your next message caches ${compact(cache.tokens)} tokens again`
+        : expiresAt != null && expiresAt > now ? `Prompt cache lasts until ${clock(expiresAt, now)} unless you send something` : undefined,
+      replies: await read($, replies),
+      cost: usage.cost?.usd,
+    })
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     // A survey owns the band while it's up.
     if (e.props.hasSurvey) return next(e)
 
-    const now = Date.now()
-    const usage = await $.session.usage()
-
-    let limits: Limit[] = [...(usage.rateLimits ?? [])]
-      .sort((a, b) => {
-        const ia = ORDER.indexOf(a.kind), ib = ORDER.indexOf(b.kind)
-        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
-      })
-      .map(l => ({
-        key: l.kind,
-        label: LABELS[l.kind] ?? l.kind,
-        pct: l.percentUsed,
-        resetsAt: l.resetsAt ? Date.parse(l.resetsAt) : undefined,
-      }))
-    if (usage.rateLimits?.length) {
-      const fresh = JSON.stringify(usage.rateLimits)
-      if (fresh !== lastSaved) {
-        lastSaved = fresh
-        await $.store.set(SAVED_KEY, { at: now, limits: usage.rateLimits } satisfies Saved).catch(() => {})
-      }
-    } else {
-      const saved = (await $.store.get(SAVED_KEY).catch(() => undefined)) as Saved | undefined
-      limits = withSaved(saved, await appLimits($, now, weeklyReset), now)
-    }
-    if (showAlerts) await raiseAlerts($, limits, now)
-    // The soonest reset still ahead, so the timer redraws when it passes.
-    nextResetAt = Math.min(Infinity, ...limits.map(l => l.resetsAt ?? Infinity).filter(t => t > now))
-
+    const { now, usage, limits, cache } = await current($, m)
+    const lastReplyCost = (await read($, replies).catch(() => [])).at(-1)?.cost
     const ctx = usage.context
     const cost = usage.cost?.usd
     let model = ""
@@ -402,7 +297,7 @@ export const register: Register = (on, options) => {
       model = prettyModel(await $.session.model())
     } catch {}
 
-    type Segment = { key: string; label: string; pct: number; details: string[]; ahead?: boolean; tooltip: string } // tooltip: the ring's screen-reader label
+    type Segment = { key: string; label: string; pct: number; details: string[]; ahead?: boolean; notes?: string[]; tooltip: string } // tooltip: the ring's screen-reader label
     const segments: Segment[] = []
 
     for (const l of limits) {
@@ -414,19 +309,23 @@ export const register: Register = (on, options) => {
       } else if (l.key === "five_hour") {
         details = ["starts on your next message", "next message"]
       }
-      const ahead = showPace && isAhead(l, now)
+      const ahead = showPace && (isAhead(l, now) || l.fullAt != null)
+      const notes = l.fullAt != null ? [`full ~${clock(l.fullAt, now)}`] : undefined
       const tooltip = [
         `${NAMES[l.key] ?? l.label}: ${Math.round(l.pct)}% used`,
         l.resetsAt != null ? `resets ${l.isEstimate ? "about " : ""}${clock(l.resetsAt, now)}` : "",
-        ahead ? "using it faster than the window is passing" : "",
+        l.fullAt != null ? `at this pace, full about ${clock(l.fullAt, now)}` : ahead ? "using it faster than the window is passing" : "",
       ].filter(Boolean).join(" · ")
-      segments.push({ key: l.key, label: l.label, pct: l.pct, details, ahead, tooltip })
+      segments.push({ key: l.key, label: l.label, pct: l.pct, details, ahead, notes, tooltip })
     }
 
     if (ctx?.percent != null) {
       const tokens = ctx.tokens != null ? `${compact(ctx.tokens)} / ${compact(ctx.window)}` : ""
+      const cacheNotes = !cache ? undefined
+        : cache.phase === "expired" ? ["cache expired", "cold"]
+        : [`cache until ${clock(cache.at, now)}`, `cache ${clock(cache.at, now)}`]
       const tooltip = `Context window: ${ctx.percent}% full${ctx.tokens != null ? ` · ${ctx.tokens.toLocaleString()} of ${ctx.window.toLocaleString()} tokens` : ""}`
-      segments.push({ key: "context", label: "Context", pct: ctx.percent, details: tokens ? [tokens] : [], tooltip })
+      segments.push({ key: "context", label: "Context", pct: ctx.percent, details: tokens ? [tokens] : [], notes: cacheNotes, tooltip })
     }
     // Offer to compact once the context is nearly full.
     const offerCompact = showCompact && (ctx?.percent ?? 0) > 70
@@ -446,18 +345,19 @@ export const register: Register = (on, options) => {
     // "resets" as "↻" (the time stays), then tighten the spacing, then shorten
     // the labels ("Wk", "Ctx") and the token count; every figure stays.
     const replyCost = showReplyCost && lastReplyCost != null && lastReplyCost >= 0.005 ? ` (+$${lastReplyCost.toFixed(2)})` : ""
-    const costText = cost != null ? `$${cost.toFixed(2)}${replyCost}` : ""
+    const costText = cost != null ? `${usd(cost)}${replyCost}` : ""
     type Plan = { detail: number; gap: number; short: boolean }
     const SHORT_LABELS: Record<string, string> = { Week: "Wk", Context: "Ctx" }
     const labelFor = (s: Segment, p: Plan) => (p.short ? SHORT_LABELS[s.label] ?? s.label : s.label)
     const detailFor = (s: Segment, p: Plan) =>
       s.key === "context" ? (p.short ? s.details[0]?.replace(/ \/ /, "/") : s.details[0]) : s.details[p.detail]
+    const noteFor = (s: Segment, p: Plan) => (p.detail ? s.notes?.[1] : undefined) ?? s.notes?.[0]
     const tailFor = (p: Plan) => [model, costText].filter(Boolean).join(p.short ? "·" : " · ")
     const width = (p: Plan) => {
       const sepWidth = 1 + 2 * p.gap
       const segs = segments.reduce((sum, s, i) => {
-        const detail = detailFor(s, p) ?? ""
-        return sum + (i ? sepWidth : 0) + 2 + labelFor(s, p).length + 1 + `${Math.round(s.pct)}%`.length + (s.ahead ? 2 : 0) + (detail ? 1 + detail.length : 0)
+        const detail = detailFor(s, p) ?? "", note = noteFor(s, p) ?? ""
+        return sum + (i ? sepWidth : 0) + 2 + labelFor(s, p).length + 1 + `${Math.round(s.pct)}%`.length + (s.ahead ? 2 : 0) + (detail ? 1 + detail.length : 0) + (note ? 1 + note.length : 0)
       }, 0)
       const tail = tailFor(p)
       return segs + (offerCompact ? "Compact".length + 1 : 0) + (tail ? sepWidth + tail.length : 0) + 2
@@ -469,7 +369,7 @@ export const register: Register = (on, options) => {
       { detail: 1, gap: 1, short: false },
       { detail: 1, gap: 1, short: true },
     ]
-    const plan = plans.find(p => width(p) <= cols) ?? plans[plans.length - 1]
+    const plan = plans.find(p => width(p) <= cols) ?? plans[plans.length - 1]!
     const GAP = plan.gap
     const tail = tailFor(plan)
 
@@ -481,7 +381,7 @@ export const register: Register = (on, options) => {
     const parts: any[] = []
     segments.forEach((s, i) => {
       const color = colorFor(s.pct)
-      const detail = detailFor(s, plan)
+      const detail = detailFor(s, plan), note = noteFor(s, plan)
       const ring = Svg
         ? <Svg key="ring" source={ringSvg(s.pct)} alt={s.tooltip} width={12} height={12} />
         : <Text key="ring" color={color}>{pieGlyph(s.pct)}</Text>
@@ -492,6 +392,7 @@ export const register: Register = (on, options) => {
           <Text dimColor>{labelFor(s, plan)}</Text>
           <Text color={color} bold>{`${Math.round(s.pct)}%`}</Text>
           {s.ahead ? <Text key="ahead" color="yellow">⚠</Text> : null}
+          {note ? <Text key="note" color="yellow">{note}</Text> : null}
           {detail ? <Text dimColor>{detail}</Text> : null}
           {s.key === "context" && offerCompact && Button
             ? <Button key="compact" label="Compact" plain onPress={() => { $.session.compact().catch(() => {}) }} />
