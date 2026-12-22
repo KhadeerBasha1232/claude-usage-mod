@@ -7,7 +7,7 @@ import { colorFor, compact, usd } from './format'
 
 export type PaneData = {
   now: number
-  limits: Array<Limit & { fullAt?: number }>
+  limits: Array<Limit & { fullAt?: number; perDay?: number; today?: number }>
   fiveHour: Point[]
   weeks: Array<{ start: number; peak: number }>
   context?: { tokens?: number; window: number; percent?: number; categories: Array<{ name: string; tokens: number }> }
@@ -102,6 +102,7 @@ export function drawPane(els: any, e: any, data: PaneData) {
               ? `Resets ${l.isEstimate ? 'about ' : ''}${clock(l.resetsAt, now)}`
               : l.key === 'five_hour' ? 'Starts on your next message' : 'Reset time not known yet'}
           </Text>
+          {l.perDay != null ? <Text key="budget" dimColor>{`About ${l.perDay}% a day lasts until then${l.today != null ? ` · ${Math.round(l.today)}% used today` : ''}`}</Text> : null}
           {l.fullAt != null ? <Text key="full" color="yellow">{`⚠ At this pace, full about ${clock(l.fullAt, now)}`}</Text> : null}
         </Box>
       ))),

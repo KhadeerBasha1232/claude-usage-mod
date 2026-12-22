@@ -1,6 +1,6 @@
 {
   "name": "usage-band",
-  "version": "3.8.0",
+  "version": "3.9.0",
   "description": "Your Claude plan usage in one line above the prompt: 5-hour and weekly limits with reset times and a forecast, context window, model and session cost, with a details pane.",
   "author": {
     "name": "Khadeer Basha",
@@ -47,10 +47,22 @@
       "description": "Show when a limit runs out at your recent pace, if that is before it resets, e.g. full ~3:40 PM.",
       "default": true
     },
+    "weekly_budget": {
+      "type": "boolean",
+      "title": "Weekly budget",
+      "description": "Show how much of the weekly limit you can use each day so it lasts until the reset, e.g. 14%/day left.",
+      "default": true
+    },
     "cache_timer": {
       "type": "boolean",
       "title": "Cache timer",
       "description": "Say when a large chat's prompt cache is about to expire or has expired, after which the next message caches the conversation again.",
+      "default": true
+    },
+    "big_message_warning": {
+      "type": "boolean",
+      "title": "Big-message warning",
+      "description": "Ask before sending into a chat of 100k tokens or more whose prompt cache has expired, with the option to compact first.",
       "default": true
     },
     "compact_button": {

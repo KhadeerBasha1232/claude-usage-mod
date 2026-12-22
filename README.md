@@ -17,15 +17,17 @@ It also helps you stay ahead of your limits:
 
 - **Pace warning ⚠**: shown next to a limit you're using faster than its window is passing, so you know you'll run out before it resets.
 - **Forecast**: when a limit would run out before it resets, the band says when: `full ~3:40 PM`. It follows your recent pace: the last hour for the 5-hour limit, the last two days for the weekly one.
+- **Weekly budget**: how much of the weekly limit you can use each day so it lasts until the reset: `14%/day left`.
 - **Limit alerts**: a pop-up when the 5-hour or weekly limit reaches 80% and 95%, and when it resets. Each shows once. At 95%, and when a limit you had an alert for resets, you also get a desktop notification, so you see it in another app.
 - **Cache timer**: Claude keeps your conversation cached for a while, which makes the next message cheaper. In a chat with 50k tokens or more to lose, the band says `cache until 3:40 PM` shortly before that ends, and `cache expired` after.
+- **Big-message warning**: sending into a chat of 100k tokens or more after its cache has expired uses far more of your limits than usual, so the band asks first: send it, compact first, or don't send yet. Unless you send it, your message goes back in the box (add any images again). Compacting has to read the whole chat once too; it pays off when you plan to keep going, because every later message is smaller. It asks once each time the cache expires.
 - **Compact button**: appears in the band once the context window is over 70% full. Click it to compact the conversation.
 
 Each of these can be turned off in [Settings](#settings).
 
 ### Details pane
 
-Run `/usage-band` to open a pane with more: each limit and its forecast, your 5-hour usage over the last 24 hours, your highest weekly figure for up to five weeks, what fills the context window, and what recent replies cost. Where there is no room for a pane, the command prints a short summary instead.
+Run `/usage-band` to open a pane with more: each limit with its forecast and daily budget, how much of the week's limit you've used today, your 5-hour usage over the last 24 hours, your highest weekly figure for up to five weeks, what fills the context window, and what recent replies cost. Where there is no room for a pane, the command prints a short summary instead.
 
 Each figure has a small progress ring (pie glyphs `○ ◔ ◑ ◕ ●` in the terminal) that turns **yellow at 70%** and **red at 90%**. The band updates live: every 15 seconds, after each step Claude takes, and after every reply. It always shows every figure on one line: in a narrow window it writes the reset times as `↻ 1:19 PM`, tightens the spacing, and shortens the labels to `Wk` and `Ctx`. Nothing is hidden.
 
@@ -76,6 +78,8 @@ The band only reads local files, and keeps its own history in Claude Code's plug
 | `alerts` | Pop-ups at 80% and 95% and when a limit resets. On by default. |
 | `notifications` | Desktop notifications at 95% and on reset. Needs `alerts` on. On by default. |
 | `forecast` | When a limit runs out at your recent pace. On by default. |
+| `weekly_budget` | The daily share of the weekly limit. On by default. |
+| `big_message_warning` | Asks before a big message into a chat with an expired cache. On by default. |
 | `cache_timer` | The prompt cache notes. On by default. |
 | `pace` | The ⚠ pace warning. On by default. |
 | `compact_button` | The Compact button once the context is over 70% full. On by default. |

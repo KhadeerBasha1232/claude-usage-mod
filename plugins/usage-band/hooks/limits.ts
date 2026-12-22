@@ -316,6 +316,26 @@ export function isAhead(l: Limit, now: number) {
   return l.pct / 100 > elapsed + 0.15
 }
 
+// What's left of the weekly limit, spread evenly over the days to its reset, in
+// whole percent a day, rounded down. Nothing on the last day: all of it is left for
+// today.
+export function dailyBudget(l: Limit, now: number): number | undefined {
+  if (l.key !== 'seven_day' || l.resetsAt == null) return undefined
+  const days = (l.resetsAt - now) / (24 * HOUR)
+  return days > 1 ? Math.floor(Math.max(0, 100 - l.pct) / days) : undefined
+}
+
+// How much of the weekly limit went since midnight; undefined when the last reading
+// before midnight is too old to say.
+export function usedToday(l: Limit, points: Point[], now: number): number | undefined {
+  if (l.key !== 'seven_day' || l.resetsAt == null) return undefined
+  const midnight = new Date(now).setHours(0, 0, 0, 0)
+  const start = l.resetsAt - WEEK
+  if (start >= midnight) return l.pct
+  const before = points.filter(([t]) => t >= start && t <= midnight).at(-1)
+  return before && midnight - before[0] < 12 * HOUR ? Math.max(0, l.pct - before[1]) : undefined
+}
+
 // The highest figure seen in each of the last weeks, newest first. Weeks are cut
 // at the known reset time; one with no reading is left out.
 export function weeklyPeaks(points: Point[], resetsAt: number, now: number, weeks = 5) {

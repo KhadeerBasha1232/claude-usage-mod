@@ -4,8 +4,8 @@ import type { Register } from 'claude-code'
 import type { Reply } from '../types'
 import { colorFor, compact, pieGlyph, prettyModel, ringSvg, usd } from './format'
 import {
-  addToHistory, allPoints, appLimits, appSamples, clock, forecast, HISTORY_KEY, HOUR, isAhead, mergeReadings, NAMES, PERIOD,
-  SAVED_KEY, usageFileTime, weeklyPeaks, withSaved,
+  addToHistory, allPoints, appLimits, appSamples, clock, dailyBudget, forecast, HISTORY_KEY, HOUR, isAhead, mergeReadings, NAMES, PERIOD,
+  SAVED_KEY, usageFileTime, usedToday, weeklyPeaks, withSaved,
 } from './limits'
 import type { AppSample, History, Limit, Saved } from './limits'
 import { drawPane } from './pane'
@@ -72,6 +72,11 @@ async function raiseAlerts($: any, limits: Limit[], now: number, canNotify: bool
 // The prompt cache keeps the conversation cheap to send again until it expires.
 // Only worth a word when there's a lot to lose, close to the end or after it.
 const CACHE_WORTH = 50_000
+// How much a chat must have to cache again before sending into it is held to ask.
+const BIG_MESSAGE = 100_000
+const SEND = 'Send it'
+const COMPACT = 'Compact first'
+const KEEP = "Don't send yet"
 type Cache = { phase: 'soon' | 'expired'; at: number; tokens: number; ttl: string }
 
 function cacheState(usage: any, now: number): Cache | undefined {
@@ -83,7 +88,7 @@ function cacheState(usage: any, now: number): Cache | undefined {
   return c.expiresAt - now <= lead ? { phase: 'soon', at: c.expiresAt, tokens, ttl: c.ttl } : undefined
 }
 
-type Current = { usage: any; now: number; limits: Array<Limit & { fullAt?: number }>; samples: AppSample[]; history: History; cache?: Cache }
+type Current = { usage: any; now: number; limits: Array<Limit & { fullAt?: number; perDay?: number }>; samples: AppSample[]; history: History; cache?: Cache }
 
 // What the hooks remember between calls, with the settings they read.
 type Memory = {
@@ -92,6 +97,7 @@ type Memory = {
   canNotify: boolean
   showForecast: boolean
   showCache: boolean
+  showBudget: boolean
   // This chat's own limits as last seen, and when they were read: known only once
   // they change or a response has just come, since they may have been old when the
   // mod loaded.
@@ -125,12 +131,13 @@ async function readCurrent($: any, m: Memory): Promise<Current> {
   }
 
   const samples = await appSamples($)
-  const changes: number[] = []
+  // The daily budget drifts with time alone: look again at least every hour.
+  const changes: number[] = [now + HOUR]
   const limits = withSaved(saved, appLimits(samples, now, m.weeklyReset), now).map(l => {
     if (l.resetsAt != null) changes.push(l.resetsAt)
     const f = m.showForecast ? forecast(l, history[l.key] ?? [], now) : undefined
     if (f) changes.push(f.until)
-    return { ...l, fullAt: f?.fullAt }
+    return { ...l, fullAt: f?.fullAt, perDay: m.showBudget ? dailyBudget(l, now) : undefined }
   })
   m.nextChangeAt = Math.min(Infinity, ...changes.filter(t => t > now))
   if (m.showAlerts) await raiseAlerts($, limits, now, m.canNotify)
@@ -163,12 +170,14 @@ export const register: Register = (on, options) => {
   const showPace = isOn('pace')
   const showCompact = isOn('compact_button')
   const showReplyCost = isOn('reply_cost')
+  const warnBig = isOn('big_message_warning')
   const m: Memory = {
     weeklyReset: String((options as any)?.weekly_reset ?? ''),
     showAlerts: isOn('alerts'),
     canNotify: isOn('notifications'),
     showForecast: isOn('forecast'),
     showCache: isOn('cache_timer'),
+    showBudget: isOn('weekly_budget'),
     hasNewResponse: false,
     nextChangeAt: Infinity,
     isTurnRunning: false,
@@ -188,6 +197,43 @@ export const register: Register = (on, options) => {
     }
     return next(e)
   })
+
+  // Sending into a large chat whose cache has expired uses far more of the limits
+  // than usual, so ask first. Only what the person sends themselves is held, and
+  // only once per expiry: whatever goes wrong here, sending again goes through.
+  let askedFor = 0
+
+  on('prompt.submit', async ($, e, next) => {
+    const isTyped = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
+    if (!warnBig || !isTyped || e.command || e.isMeta || e.turnId || m.isTurnRunning) return next(e)
+    const cache = cacheState(await $.session.usage(), Date.now())
+    if (cache?.phase !== 'expired' || cache.tokens < BIG_MESSAGE || cache.at === askedFor) return next(e)
+    askedFor = cache.at
+
+    const size = compact(cache.tokens)
+    const answer = await $.ui.ask(
+      `This chat's cache has expired, so this message processes all ${size} tokens again and uses more of your limits than usual. Send it?`,
+      { header: 'Big message', options: [SEND, COMPACT, KEEP] },
+    ).catch(() => KEEP)
+    if (answer === SEND) return next(e)
+
+    // Once this hook has let go of the message, put its words back in the box, ahead
+    // of anything typed since. Compacting has to wait until then too: Claude Code
+    // refuses it while a message is held.
+    const putBack = async () => {
+      const { text } = await $.prompt.read()
+      const filled = await $.prompt.fill({ text: text ? `${e.text}\n${text}` : e.text })
+      if (!filled.isFilled) $.ui.log(`Your unsent message: ${e.text}`)
+    }
+    $.clock.after(300, async () => {
+      await putBack().catch(() => $.ui.log(`Your unsent message: ${e.text}`))
+      if (answer !== COMPACT) return
+      const isCompacted = await $.session.compact().then(r => r.skip == null, () => false)
+      $.ui.toast(isCompacted ? 'Compacted: your message is ready to send' : "Couldn't compact. Your message is still in the box", { timeoutMs: 8000 })
+    })
+    const lost = e.attachments?.length ? ' Add its attachments again.' : ''
+    return { drop: answer === COMPACT ? `Compacting first. Your message is back in the box to send after.${lost}` : `Not sent. Your message is back in the box: send it again to go ahead.${lost}` }
+  }).catch(($, e, next) => next(e))
 
   // Between turns, check every 15 seconds whether anything the band shows has
   // changed, and redraw only then: a redraw rebuilds the rings, which flickers
@@ -248,6 +294,7 @@ export const register: Register = (on, options) => {
     const lines = limits.map(l => [
       `${NAMES[l.key] ?? l.label}: ${Math.round(l.pct)}% used`,
       l.resetsAt != null ? `resets ${l.isEstimate ? 'about ' : ''}${clock(l.resetsAt, now)}` : '',
+      l.perDay != null ? `about ${l.perDay}% a day lasts until then` : '',
       l.fullAt != null ? `at this pace, full about ${clock(l.fullAt, now)}` : '',
     ].filter(Boolean).join(' · '))
     if (usage.context?.percent != null) lines.push(`Context: ${usage.context.percent}% full`)
@@ -269,7 +316,7 @@ export const register: Register = (on, options) => {
     const expiresAt = usage.promptCache?.expiresAt
     return drawPane($.ui.resolve(e), e, {
       now,
-      limits,
+      limits: limits.map(l => ({ ...l, today: usedToday(l, points('seven_day'), now) })),
       fiveHour: points('five_hour'),
       weeks: weekly?.resetsAt != null ? weeklyPeaks(points('seven_day'), weekly.resetsAt, now) : [],
       context: {
@@ -297,7 +344,7 @@ export const register: Register = (on, options) => {
       model = prettyModel(await $.session.model())
     } catch {}
 
-    type Segment = { key: string; label: string; pct: number; details: string[]; ahead?: boolean; notes?: string[]; tooltip: string } // tooltip: the ring's screen-reader label
+    type Segment = { key: string; label: string; pct: number; details: string[]; ahead?: boolean; notes?: string[]; budget?: string[]; tooltip: string } // tooltip: the ring's screen-reader label
     const segments: Segment[] = []
 
     for (const l of limits) {
@@ -311,12 +358,13 @@ export const register: Register = (on, options) => {
       }
       const ahead = showPace && (isAhead(l, now) || l.fullAt != null)
       const notes = l.fullAt != null ? [`full ~${clock(l.fullAt, now)}`] : undefined
+      const budget = l.perDay != null ? [`${l.perDay}%/day left`, `${l.perDay}%/day`] : undefined
       const tooltip = [
         `${NAMES[l.key] ?? l.label}: ${Math.round(l.pct)}% used`,
         l.resetsAt != null ? `resets ${l.isEstimate ? "about " : ""}${clock(l.resetsAt, now)}` : "",
         l.fullAt != null ? `at this pace, full about ${clock(l.fullAt, now)}` : ahead ? "using it faster than the window is passing" : "",
       ].filter(Boolean).join(" · ")
-      segments.push({ key: l.key, label: l.label, pct: l.pct, details, ahead, notes, tooltip })
+      segments.push({ key: l.key, label: l.label, pct: l.pct, details, ahead, notes, budget, tooltip })
     }
 
     if (ctx?.percent != null) {
@@ -352,12 +400,13 @@ export const register: Register = (on, options) => {
     const detailFor = (s: Segment, p: Plan) =>
       s.key === "context" ? (p.short ? s.details[0]?.replace(/ \/ /, "/") : s.details[0]) : s.details[p.detail]
     const noteFor = (s: Segment, p: Plan) => (p.detail ? s.notes?.[1] : undefined) ?? s.notes?.[0]
+    const budgetFor = (s: Segment, p: Plan) => s.budget?.[p.detail]
     const tailFor = (p: Plan) => [model, costText].filter(Boolean).join(p.short ? "·" : " · ")
     const width = (p: Plan) => {
       const sepWidth = 1 + 2 * p.gap
       const segs = segments.reduce((sum, s, i) => {
-        const detail = detailFor(s, p) ?? "", note = noteFor(s, p) ?? ""
-        return sum + (i ? sepWidth : 0) + 2 + labelFor(s, p).length + 1 + `${Math.round(s.pct)}%`.length + (s.ahead ? 2 : 0) + (detail ? 1 + detail.length : 0) + (note ? 1 + note.length : 0)
+        const detail = detailFor(s, p) ?? "", note = noteFor(s, p) ?? "", budget = budgetFor(s, p) ?? ""
+        return sum + (i ? sepWidth : 0) + 2 + labelFor(s, p).length + 1 + `${Math.round(s.pct)}%`.length + (s.ahead ? 2 : 0) + (detail ? 1 + detail.length : 0) + (note ? 1 + note.length : 0) + (budget ? 1 + budget.length : 0)
       }, 0)
       const tail = tailFor(p)
       return segs + (offerCompact ? "Compact".length + 1 : 0) + (tail ? sepWidth + tail.length : 0) + 2
@@ -381,7 +430,7 @@ export const register: Register = (on, options) => {
     const parts: any[] = []
     segments.forEach((s, i) => {
       const color = colorFor(s.pct)
-      const detail = detailFor(s, plan), note = noteFor(s, plan)
+      const detail = detailFor(s, plan), note = noteFor(s, plan), budget = budgetFor(s, plan)
       const ring = Svg
         ? <Svg key="ring" source={ringSvg(s.pct)} alt={s.tooltip} width={12} height={12} />
         : <Text key="ring" color={color}>{pieGlyph(s.pct)}</Text>
@@ -394,6 +443,7 @@ export const register: Register = (on, options) => {
           {s.ahead ? <Text key="ahead" color="yellow">⚠</Text> : null}
           {note ? <Text key="note" color="yellow">{note}</Text> : null}
           {detail ? <Text dimColor>{detail}</Text> : null}
+          {budget ? <Text key="budget" dimColor>{budget}</Text> : null}
           {s.key === "context" && offerCompact && Button
             ? <Button key="compact" label="Compact" plain onPress={() => { $.session.compact().catch(() => {}) }} />
             : null}

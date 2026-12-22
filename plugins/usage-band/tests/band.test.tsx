@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const BAND = {
   plugin: 'usage-band',
@@ -600,4 +600,96 @@ test('/usage-band opens the pane, or prints a summary where there is none', asyn
   expect(await run()).toBe('Usage pane opened.')
   isPlaced = false
   expect(await run()).toContain('Weekly limit: 20% used · resets')
+})
+
+test('the week shows what can be used a day until the reset, except on its last day', async ($, on) => {
+  STORE(on)
+  let hours = 20
+  on('session.usage', () => ({
+    value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [{ kind: 'seven_day', percentUsed: 20, resetsAt: inHours(hours) }] },
+  }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('ui.render', ENGINE_DRAWS)
+  let ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /\/day/ })).toBeUndefined()
+  await ui.unmount()
+  hours = 5 * 24 + 1
+  ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^15%\/day left$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+// A chat with 164k tokens to cache again, and a person answering the question.
+const BIG = (on: any, answer: string | undefined, cache: object = {}) => {
+  const seen = { asked: 0, compacted: 0, entered: [] as string[], filled: [] as string[] }
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0, rateLimits: [], context: { tokens: 164000, window: 1000000, percent: 16 },
+      promptCache: { isWarm: false, ttl: '1h', expiresAt: Date.now() - 60_000, recacheTokens: 164000, ...cache },
+    },
+  }))
+  on('tool.call', { tool: 'AskUserQuestion' }, (_$: any, e: any) => {
+    seen.asked++
+    if (answer === undefined) return { deny: 'dismissed' }
+    return { result: { questions: e.questions, answers: { [e.questions[0].question]: answer } } }
+  })
+  on('session.compact', () => (seen.compacted++, { messages: [{ role: 'user', text: 'summary', toolUses: [], toolResults: [] }] }) as any)
+  on('prompt.submit', (_$: any, e: any) => (seen.entered.push(e.text), { text: e.text }) as any)
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }) as any)
+  on('prompt.fill', (_$: any, e: any) => (seen.filled.push(e.text), { isFilled: true, text: e.text, cursor: 0 }) as any)
+  return seen
+}
+const TYPED = { text: 'carry on', wait: false, origin: { kind: 'composer' } } as any
+
+test('a big message into an expired cache is sent when the person says so', async ($, on) => {
+  const seen = BIG(on, 'Send it')
+  await $.prompt.submit(TYPED)
+  expect(seen).toEqual({ asked: 1, compacted: 0, entered: ['carry on'], filled: [] })
+})
+
+test('it can compact first, with the message back in the box to send after', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  const toasts: string[] = []
+  on('ui.toast', (_$: any, e: any) => (toasts.push(e.text), { value: undefined }) as any)
+  const seen = BIG(on, 'Compact first')
+  const result = await $.prompt.submit(TYPED)
+  expect(result.drop).toContain('Compacting first')
+  expect(seen.compacted).toBe(0) // not while the message is held
+  await clock.advance(400)
+  expect(seen).toEqual({ asked: 1, compacted: 1, entered: [], filled: ['carry on'] })
+  expect(toasts).toEqual(['Compacted: your message is ready to send'])
+})
+
+test('a message held back returns to the box, and sending it again goes through', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  const seen = BIG(on, undefined, { expiresAt: Date.now() - 60_000 })
+  const result = await $.prompt.submit(TYPED)
+  expect(result.drop).toContain('back in the box')
+  await clock.advance(400)
+  expect(seen.filled).toEqual(['carry on'])
+  expect(seen.entered).toEqual([])
+  await $.prompt.submit(TYPED)
+  expect(seen.asked).toBe(1)
+  expect(seen.entered).toEqual(['carry on'])
+})
+
+for (const [name, cache, extra] of [
+  ['a warm cache', { isWarm: true, expiresAt: Date.now() + 1_800_000 }, {}],
+  ['a small chat', { recacheTokens: 60_000 }, {}],
+  ['a slash command', {}, { command: { name: 'review' } }],
+  ['a prompt nobody typed', {}, { origin: { kind: 'scheduled-trigger' } }],
+] as const) {
+  test(`no question for ${name}`, async ($, on) => {
+    const seen = BIG(on, 'Send it', cache)
+    await $.prompt.submit({ ...TYPED, ...extra })
+    expect(seen.asked).toBe(0)
+    expect(seen.entered).toEqual(['carry on'])
+  })
+}
+
+test('the big-message warning can be turned off', { options: { big_message_warning: false } }, async ($, on) => {
+  const seen = BIG(on, 'Send it')
+  await $.prompt.submit(TYPED)
+  expect(seen.asked).toBe(0)
+  expect(seen.entered).toEqual(['carry on'])
 })
