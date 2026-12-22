@@ -1,6 +1,6 @@
 {
   "name": "usage-band",
-  "version": "3.9.0",
+  "version": "3.10.0",
   "description": "Your Claude plan usage in one line above the prompt: 5-hour and weekly limits with reset times and a forecast, context window, model and session cost, with a details pane.",
   "author": {
     "name": "Khadeer Basha",
@@ -17,6 +17,16 @@
     "mod"
   ],
   "userConfig": {
+    "look": {
+      "type": "string",
+      "title": "Look",
+      "description": "How the band looks in the desktop app: \"cells\" fill up as you use each limit, \"line\" is one line of text with rings. The terminal always uses the line.",
+      "options": [
+        "cells",
+        "line"
+      ],
+      "default": "cells"
+    },
     "weekly_reset": {
       "type": "string",
       "title": "Weekly limit reset time (optional)",
