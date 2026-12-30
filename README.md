@@ -2,7 +2,7 @@
 
 Your Claude plan usage, always visible: a one-line band **directly above the prompt** in Claude Code.
 
-![The usage band above the prompt in the Claude desktop app](docs/screenshot.png)
+![The usage band in the Claude desktop app: cells for the 5-hour limit, weekly limit, context and session cost](docs/screenshot.png)
 
 In the desktop app the figures are cells that **fill up like a battery** as you use each limit. Each cell shows the one detail that matters most right now: when the limit resets, how much you can use a day, or when it runs out. The rest is in the [details pane](#details-pane). In a narrow window the cells wrap into two rows, then one cell a row. The terminal gets one line of text instead:
 
