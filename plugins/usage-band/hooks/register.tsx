@@ -57,9 +57,9 @@ async function raiseAlerts($: any, limits: Limit[], now: number, canNotify: bool
       changed = true
     }
 
-    // Name the window by the hour it resets in, so small shifts in an estimate don't re-fire.
+    // Name the window by the reset time first seen for it, so small shifts in an estimate don't re-fire.
     const crossed = THRESHOLDS.find(t => l.pct >= t)
-    const id = crossed && `${windowId(l.resetsAt)}${crossed}`
+    const id = crossed && `${windowId(state.windows[l.key]!)}${crossed}`
     if (id && !state.fired.includes(id)) {
       const text = `${name} at ${Math.round(l.pct)}% · resets ${clock(l.resetsAt, now)}`
       $.ui.toast(text, { timeoutMs: 8000 })

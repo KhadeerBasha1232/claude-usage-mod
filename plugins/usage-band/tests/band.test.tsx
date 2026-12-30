@@ -368,6 +368,26 @@ test('alerts pop up once at 80%, and again when the limit resets', { options: { 
   expect(toasts).toContain('5-hour limit has reset')
 })
 
+test("an alert doesn't repeat when the reset time shifts by a minute", { options: { look: 'line' } }, async ($, on) => {
+  STORE(on)
+  const toasts: string[] = []
+  on('ui.toast', (_$: any, e: any) => (toasts.push(e.text), { value: undefined }) as any)
+  // Either side of half past the hour, where rounding to the hour changes.
+  const halfPast = (Math.floor(Date.now() / 3_600_000) + 2.5) * 3_600_000
+  let resetsAt = ''
+  on('session.usage', () => ({
+    value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 83, resetsAt }] },
+  }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('ui.render', ENGINE_DRAWS)
+
+  for (const shift of [-30_000, 30_000]) {
+    resetsAt = new Date(halfPast + shift).toISOString()
+    await (await $.ui.mount({ ...BAND, surface: 'desktop' })).unmount()
+  }
+  expect(toasts.filter(t => t.startsWith('5-hour limit at 83%')).length).toBe(1)
+})
+
 test('alerts can be turned off', { options: { look: 'line', alerts: false } }, async ($, on) => {
   STORE(on)
   const toasts: string[] = []
